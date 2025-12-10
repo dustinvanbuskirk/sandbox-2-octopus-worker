@@ -1,0 +1,91 @@
+# NFS StorageClass Configuration
+# This StorageClass is created automatically by Terraform when:
+# - install_nfs_csi_driver = true
+# - create_nfs_storage_class = true
+# - Either create_efs = true OR nfs_server is provided
+
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: nfs-csi-storageclass
+  annotations:
+    # Set this StorageClass as the default for the cluster
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: nfs.csi.k8s.io
+parameters:
+  # NFS server address - automatically populated by Terraform:
+  # - If create_efs = true: Uses created EFS DNS name
+  # - If nfs_server is set: Uses provided server address
+  server: fs-08f8637ce5312c03b.efs.us-east-1.amazonaws.com
+  
+  # For traditional NFS servers, you would use:
+  # server: 192.168.1.100
+  # server: nfs.example.com
+  
+  # Share path - typically "/" for EFS, or export path for traditional NFS
+  share: "/"
+  
+  # Optional: Subdirectory pattern for each PVC
+  # Uncomment to create unique subdirectories per namespace/PVC
+  # subDir: "${pvc.metadata.namespace}-${pvc.metadata.name}"
+
+# How to handle volume deletion
+# Retain: Keep volume even after PVC is deleted (recommended for production)
+# Delete: Remove volume when PVC is deleted
+reclaimPolicy: Retain
+
+# When to bind volume to pod
+# Immediate: Bind immediately when PVC is created
+# WaitForFirstConsumer: Wait until pod using PVC is scheduled
+volumeBindingMode: Immediate
+
+# Allow expanding volume size after creation
+allowVolumeExpansion: true
+
+# Mount options for NFS
+mountOptions:
+  - nfsvers=4.1  # NFS version (3, 4, 4.1, 4.2)
+  - hard         # Hard mount (recommended for consistency)
+  - nolock       # Disable file locking (required for some NFS servers)
+  # Additional options you can add:
+  # - rsize=1048576  # Read buffer size (1MB)
+  # - wsize=1048576  # Write buffer size (1MB)
+  # - timeo=600      # Timeout value in deciseconds
+  # - retrans=2      # Number of retransmissions
+
+---
+# Example: Creating a PersistentVolumeClaim
+# This is NOT created by Terraform - you create this in your applications
+#
+# apiVersion: v1
+# kind: PersistentVolumeClaim
+# metadata:
+#   name: my-app-storage
+#   namespace: default
+# spec:
+#   accessModes:
+#     - ReadWriteMany  # Multiple pods can read/write
+#   storageClassName: nfs-csi-storageclass
+#   resources:
+#     requests:
+#       storage: 10Gi
+#
+# ---
+# Example: Using the PVC in a Pod
+#
+# apiVersion: v1
+# kind: Pod
+# metadata:
+#   name: my-app
+#   namespace: default
+# spec:
+#   containers:
+#   - name: app
+#     image: nginx
+#     volumeMounts:
+#     - name: data
+#       mountPath: /data
+#   volumes:
+#   - name: data
+#     persistentVolumeClaim:
+#       claimName: my-app-storage

@@ -1,0 +1,183 @@
+# Terraform Variables Example
+# Copy this file to terraform.tfvars and update with your values
+# DO NOT commit terraform.tfvars to version control!
+
+# ============================================================================
+# Common Variables
+# ============================================================================
+
+environment  = "prod"                          # dev, staging, prod
+owner_email  = "devops@example.com"           # Team/owner email
+project_name = "octopus-workers"              # Project name for tagging
+cost_center  = "engineering"                  # Optional: Cost center code
+
+# Additional tags (optional)
+# tags = {
+#   Team        = "Platform Engineering"
+#   Application = "CI/CD"
+#   Compliance  = "SOC2"
+# }
+
+# ============================================================================
+# AWS Configuration
+# ============================================================================
+
+aws_region     = "us-east-1"
+aws_account_id = "123456789012"  # Your AWS account ID
+
+# ============================================================================
+# EKS Auto Mode Cluster Configuration
+# ============================================================================
+
+create_eks_cluster  = true           # Set to false to use existing cluster
+eks_cluster_name    = "octopus-workers"
+eks_cluster_version = "1.31"         # Auto Mode requires 1.29+
+
+# VPC Configuration (required for new cluster)
+# Provide your existing VPC and subnets
+vpc_id = "vpc-0123456789abcdef0"
+subnet_ids = [
+  "subnet-0123456789abcdef0", # Subnet in AZ 1
+  "subnet-0123456789abcdef1", # Subnet in AZ 2
+  "subnet-0123456789abcdef2"  # Subnet in AZ 3 (recommended for HA)
+]
+
+# ============================================================================
+# OIDC Provider Configuration (for existing clusters)
+# ============================================================================
+
+# Only needed if create_eks_cluster = false
+create_oidc_provider_for_existing = false
+# existing_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/XXXXX"
+
+# ============================================================================
+# IAM Role Configuration
+# ============================================================================
+
+# ARN of the role that Octopus will assume for ECS operations
+# This role's trust policy will need to be updated with both OIDC providers
+oidc_role_arn = "arn:aws:iam::123456789012:role/ecsCodeDeployRole"
+
+# Worker Service Account Role (for IRSA)
+# Option 1: Use existing role
+create_worker_sa_role = false
+worker_sa_role_arn    = "arn:aws:iam::123456789012:role/octopus-worker-sa-role"
+
+# Option 2: Create new role
+# create_worker_sa_role = true
+# worker_sa_role_name   = "octopus-worker-sa-role"
+
+# ============================================================================
+# Octopus Deploy Configuration
+# ============================================================================
+
+octopus_server_url       = "https://your-instance.octopus.app"
+octopus_polling_url      = "https://polling.your-instance.octopus.app"
+octopus_api_key          = "API-XXXXXXXXXXXXXXXXXXXXXXXX"  # Keep secret!
+octopus_space_name       = "Default"
+octopus_worker_pool_name = "EKS Auto Mode Workers"
+octopus_worker_count     = 2 # Number of worker replicas
+
+# Worker Pool Creation
+# Set to true to automatically create the worker pool if it doesn't exist
+# Set to false if you want to use an existing pool
+create_worker_pool = true
+
+# AWS OIDC Account in Octopus
+oidc_account_name = "aws-oidc-account"
+
+# ============================================================================
+# NFS CSI Driver Configuration
+# ============================================================================
+
+# Install NFS CSI driver for shared persistent storage
+install_nfs_csi_driver = true
+
+# ============================================================================
+# EFS Configuration (Automatic NFS Server)
+# ============================================================================
+
+# Create AWS EFS file system automatically (recommended)
+create_efs = true # Set to false if using existing NFS server
+
+# EFS Performance Settings (only used if create_efs = true)
+efs_performance_mode = "generalPurpose" # or "maxIO" for higher IOPS
+efs_throughput_mode  = "elastic"        # "bursting", "provisioned", or "elastic" (recommended)
+
+# Only required if efs_throughput_mode = "provisioned"
+# efs_provisioned_throughput_in_mibps = 100
+
+# EFS Lifecycle Policy (saves costs by moving to IA storage)
+enable_efs_lifecycle_policy = true
+efs_transition_to_ia        = "AFTER_30_DAYS" # AFTER_7_DAYS, AFTER_14_DAYS, AFTER_30_DAYS, AFTER_60_DAYS, AFTER_90_DAYS
+
+# ============================================================================
+# NFS Server Configuration (Alternative to EFS)
+# ============================================================================
+
+# Option 1: Use created EFS (leave empty)
+nfs_server     = "" # Auto-populated from created EFS when create_efs = true
+nfs_share_path = "/" # Root path
+
+# Option 2: Use existing EFS or traditional NFS server
+# create_efs = false
+# nfs_server = "fs-08f8637ce5312c03b.efs.us-east-1.amazonaws.com"
+# nfs_share_path = "/"
+
+# Option 3: Traditional NFS Server
+# create_efs = false
+# nfs_server = "192.168.1.100"  # Or nfs.example.com
+# nfs_share_path = "/exports/octopus"
+
+# ============================================================================
+# NFS StorageClass Configuration
+# ============================================================================
+
+# Create StorageClass automatically
+create_nfs_storage_class     = true
+nfs_storage_class_name       = "nfs-csi-storageclass"
+nfs_storage_class_is_default = true # Set as default StorageClass for cluster
+
+# ============================================================================
+# Configuration Examples by Scenario
+# ============================================================================
+
+# Scenario 1: Complete new setup with EFS (Recommended)
+# --------------------------------------------------------
+# create_eks_cluster     = true
+# create_efs             = true
+# nfs_server             = ""
+# create_worker_pool     = true
+# install_nfs_csi_driver = true
+
+# Scenario 2: Use existing cluster, create EFS
+# --------------------------------------------------------
+# create_eks_cluster = false
+# eks_cluster_name   = "my-existing-cluster"
+# create_efs         = true
+# nfs_server         = ""
+
+# Scenario 3: Use existing EFS
+# --------------------------------------------------------
+# create_efs = false
+# nfs_server = "fs-existing.efs.us-east-1.amazonaws.com"
+
+# Scenario 4: No shared storage needed
+# --------------------------------------------------------
+# install_nfs_csi_driver = false
+# create_efs             = false
+
+# Scenario 5: High-performance configuration
+# --------------------------------------------------------
+# create_efs                          = true
+# efs_performance_mode                = "maxIO"
+# efs_throughput_mode                 = "provisioned"
+# efs_provisioned_throughput_in_mibps = 200
+# enable_efs_lifecycle_policy         = false
+
+# Scenario 6: Cost-optimized configuration
+# --------------------------------------------------------
+# create_efs                  = true
+# efs_throughput_mode         = "bursting"
+# enable_efs_lifecycle_policy = true
+# efs_transition_to_ia        = "AFTER_7_DAYS"
