@@ -1,5 +1,5 @@
 # Octopus Deploy EKS Auto Mode Worker Setup
-# Main resource definitions
+# Main resource definitions with Enhanced OIDC Configuration
 
 # ============================================================================
 # Data Sources
@@ -92,15 +92,24 @@ resource "null_resource" "update_kubeconfig" {
 }
 
 # ============================================================================
-# OIDC Provider for Existing Cluster (if needed)
+# OIDC Provider Configuration
 # ============================================================================
 
-# If using existing cluster, get or create OIDC provider
+# Verify OIDC provider for newly created cluster
+data "aws_iam_openid_connect_provider" "cluster_verify" {
+  count = var.create_eks_cluster ? 1 : 0
+  arn   = module.eks[0].oidc_provider_arn
+
+  depends_on = [module.eks]
+}
+
+# Get TLS certificate for existing cluster
 data "tls_certificate" "existing_cluster" {
   count = var.create_eks_cluster ? 0 : 1
   url   = data.aws_eks_cluster.existing[0].identity[0].oidc[0].issuer
 }
 
+# Create OIDC provider for existing cluster if requested
 resource "aws_iam_openid_connect_provider" "existing_cluster" {
   count = var.create_eks_cluster ? 0 : (var.create_oidc_provider_for_existing ? 1 : 0)
 
@@ -112,6 +121,7 @@ resource "aws_iam_openid_connect_provider" "existing_cluster" {
     local.common_tags,
     {
       Name = "${var.eks_cluster_name}-oidc-provider"
+      Type = "EKS-OIDC"
     }
   )
 }
@@ -125,15 +135,23 @@ locals {
   cluster_ca       = var.create_eks_cluster ? module.eks[0].cluster_certificate_authority_data : data.aws_eks_cluster.existing[0].certificate_authority[0].data
   cluster_name     = var.create_eks_cluster ? module.eks[0].cluster_name : var.eks_cluster_name
   
-  # OIDC provider configuration
+  # OIDC provider configuration (without https:// prefix)
   oidc_provider = var.create_eks_cluster ? replace(module.eks[0].cluster_oidc_issuer_url, "https://", "") : replace(data.aws_eks_cluster.existing[0].identity[0].oidc[0].issuer, "https://", "")
   
+  # OIDC provider ARN
   oidc_provider_arn = var.create_eks_cluster ? module.eks[0].oidc_provider_arn : (
     var.create_oidc_provider_for_existing ? aws_iam_openid_connect_provider.existing_cluster[0].arn : var.existing_oidc_provider_arn
   )
   
   # Full OIDC issuer URL (with https://)
   oidc_issuer_url = var.create_eks_cluster ? module.eks[0].cluster_oidc_issuer_url : data.aws_eks_cluster.existing[0].identity[0].oidc[0].issuer
+
+  # OIDC thumbprint for verification
+  oidc_thumbprint = var.create_eks_cluster ? (
+    try(data.aws_iam_openid_connect_provider.cluster_verify[0].thumbprint_list[0], "N/A")
+  ) : (
+    try(data.tls_certificate.existing_cluster[0].certificates[0].sha1_fingerprint, "N/A")
+  )
 }
 
 data "aws_eks_cluster_auth" "main" {
@@ -146,6 +164,71 @@ data "aws_eks_cluster_auth" "main" {
 }
 
 # ============================================================================
+# OIDC Configuration Validation
+# ============================================================================
+
+# Null resource to validate OIDC configuration after cluster creation
+resource "null_resource" "validate_oidc" {
+  count = var.create_eks_cluster ? 1 : 0
+
+  triggers = {
+    cluster_name      = module.eks[0].cluster_name
+    oidc_provider_arn = module.eks[0].oidc_provider_arn
+    region            = var.aws_region
+  }
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      echo "============================================"
+      echo "Validating OIDC Provider Configuration"
+      echo "============================================"
+      echo ""
+      echo "Cluster: ${module.eks[0].cluster_name}"
+      echo "OIDC Provider ARN: ${module.eks[0].oidc_provider_arn}"
+      echo ""
+      
+      # Wait for OIDC provider to be available
+      echo "Waiting for OIDC provider to become available..."
+      sleep 10
+      
+      # Verify OIDC provider exists
+      if aws iam get-open-id-connect-provider \
+        --open-id-connect-provider-arn ${module.eks[0].oidc_provider_arn} \
+        --region ${var.aws_region} > /dev/null 2>&1; then
+        echo "✓ OIDC provider verified successfully"
+        
+        # Get and display thumbprint
+        THUMBPRINT=$(aws iam get-open-id-connect-provider \
+          --open-id-connect-provider-arn ${module.eks[0].oidc_provider_arn} \
+          --query 'ThumbprintList[0]' --output text)
+        echo "✓ OIDC Thumbprint: $THUMBPRINT"
+        
+        # Verify cluster OIDC issuer
+        CLUSTER_ISSUER=$(aws eks describe-cluster \
+          --name ${module.eks[0].cluster_name} \
+          --region ${var.aws_region} \
+          --query 'cluster.identity.oidc.issuer' --output text)
+        echo "✓ Cluster OIDC Issuer: $CLUSTER_ISSUER"
+        
+        echo ""
+        echo "============================================"
+        echo "OIDC Configuration Valid"
+        echo "============================================"
+      else
+        echo "✗ Failed to verify OIDC provider"
+        echo "This may be a timing issue. Run 'terraform apply' again if needed."
+        exit 1
+      fi
+    EOT
+  }
+
+  depends_on = [
+    module.eks,
+    null_resource.update_kubeconfig
+  ]
+}
+
+# ============================================================================
 # Local Variables
 # ============================================================================
 
@@ -153,11 +236,12 @@ locals {
   # Determine which worker SA role to use
   worker_sa_role_arn = var.create_worker_sa_role ? aws_iam_role.octopus_worker_sa[0].arn : var.worker_sa_role_arn
   
-  # Determine NFS server to use - either provided or created EFS
-  nfs_server_address = var.nfs_server != "" ? var.nfs_server : (var.create_efs && var.install_nfs_csi_driver ? aws_efs_file_system.octopus_workers[0].dns_name : "")
-  
-  # Should we create storage class?
-  create_storage_class = var.install_nfs_csi_driver && var.create_nfs_storage_class && local.nfs_server_address != ""
+  # Should we create storage class? - base this only on input variables, not computed values
+  # Storage class creation depends on:
+  # 1. NFS CSI driver must be installed
+  # 2. User wants to create the storage class
+  # 3. Either EFS will be created OR an external NFS server is provided
+  create_storage_class = var.install_nfs_csi_driver && var.create_nfs_storage_class && (var.create_efs || var.nfs_server != "")
 }
 
 # ============================================================================
@@ -414,6 +498,7 @@ resource "kubernetes_service_account" "octopus_worker" {
 # Octopus Worker Pool
 # ============================================================================
 
+# Create worker pool only if create_worker_pool = true
 resource "octopusdeploy_static_worker_pool" "eks" {
   count       = var.create_worker_pool ? 1 : 0
   name        = var.octopus_worker_pool_name
@@ -427,7 +512,7 @@ resource "octopusdeploy_static_worker_pool" "eks" {
   }
 }
 
-# Use data source to get worker pool ID (whether created by Terraform or pre-existing)
+# Data source to get worker pool (works for both created and existing pools)
 data "octopusdeploy_worker_pools" "selected" {
   ids          = null
   partial_name = var.octopus_worker_pool_name
@@ -503,7 +588,8 @@ resource "kubernetes_storage_class_v1" "nfs" {
   allow_volume_expansion = true
 
   parameters = {
-    server = local.nfs_server_address
+    # Use the appropriate server based on what was provided/created
+    server = var.nfs_server != "" ? var.nfs_server : aws_efs_file_system.octopus_workers[0].dns_name
     share  = var.nfs_share_path
   }
 
@@ -516,6 +602,7 @@ resource "kubernetes_storage_class_v1" "nfs" {
   depends_on = [
     helm_release.nfs_csi_driver,
     time_sleep.wait_for_efs,
+    aws_efs_file_system.octopus_workers,
     module.eks,
     kubernetes_namespace.octopus_workers
   ]
@@ -666,8 +753,51 @@ resource "helm_release" "octopus_worker" {
   }
 
   depends_on = [
-    octopusdeploy_static_worker_pool.eks,
+    data.octopusdeploy_worker_pools.selected,
     kubernetes_service_account.octopus_worker,
     helm_release.nfs_csi_driver
+  ]
+}
+
+# ============================================================================
+# Cleanup Octopus Worker on Destroy
+# ============================================================================
+
+# This resource ensures the worker is deregistered from Octopus before destroying
+resource "null_resource" "cleanup_octopus_worker" {
+  triggers = {
+    worker_name      = local.cluster_name
+    space_id         = local.space_id
+    octopus_url      = var.octopus_server_url
+    octopus_api_key  = var.octopus_api_key
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = <<-EOT
+      echo "Attempting to deregister worker '${self.triggers.worker_name}' from Octopus Deploy..."
+      
+      # Get worker ID by name
+      WORKER_ID=$(curl -s -H "X-Octopus-ApiKey: ${self.triggers.octopus_api_key}" \
+        "${self.triggers.octopus_url}/api/${self.triggers.space_id}/workers/all" | \
+        jq -r '.[] | select(.Name=="${self.triggers.worker_name}") | .Id' | head -n 1)
+      
+      if [ -n "$WORKER_ID" ] && [ "$WORKER_ID" != "null" ]; then
+        echo "Found worker ID: $WORKER_ID"
+        echo "Deleting worker from Octopus Deploy..."
+        
+        curl -X DELETE -H "X-Octopus-ApiKey: ${self.triggers.octopus_api_key}" \
+          "${self.triggers.octopus_url}/api/${self.triggers.space_id}/workers/$WORKER_ID"
+        
+        echo "Worker deregistered successfully"
+      else
+        echo "Worker '${self.triggers.worker_name}' not found in Octopus Deploy (may have been already deleted)"
+      fi
+    EOT
+    on_failure = continue
+  }
+
+  depends_on = [
+    helm_release.octopus_worker
   ]
 }

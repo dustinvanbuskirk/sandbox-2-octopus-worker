@@ -1,4 +1,4 @@
-# Terraform Variables Example
+# Terraform Variables Example - COMPLETE
 # Copy this file to terraform.tfvars and update with your values
 # DO NOT commit terraform.tfvars to version control!
 
@@ -139,45 +139,912 @@ nfs_storage_class_name       = "nfs-csi-storageclass"
 nfs_storage_class_is_default = true # Set as default StorageClass for cluster
 
 # ============================================================================
-# Configuration Examples by Scenario
+# ECR Repository Configuration (VotingApp)
 # ============================================================================
 
+# Prefix for ECR repositories (combined with cluster name)
+# Final repository names: {cluster_name}-{prefix}-{service}
+# Example: octopus-workers-pov-sandbox-1-vote
+ecr_repository_prefix = "pov-sandbox-1"
+
+# Services to create ECR repositories for
+ecr_services = ["vote", "worker", "result"]
+
+# Image tag mutability (MUTABLE allows overwriting tags, IMMUTABLE prevents it)
+ecr_image_tag_mutability = "MUTABLE"
+
+# Enable vulnerability scanning on image push
+ecr_scan_on_push = true
+
+# Encryption type (AES256 is free, KMS has costs but more control)
+ecr_encryption_type = "AES256"
+
+# Optional: Specify KMS key ARN if using KMS encryption
+# ecr_kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
+
+# ============================================================================
+# ECR Lifecycle Policy Configuration
+# ============================================================================
+
+# Enable automatic cleanup of old images
+ecr_enable_lifecycle_policy = true
+
+# Keep last N tagged images per repository
+ecr_lifecycle_keep_count = 10
+
+# Tag prefixes to apply lifecycle policy to
+ecr_lifecycle_tag_prefixes = ["main", "master", "develop", "staging", "production"]
+
+# Remove untagged images after N days
+ecr_lifecycle_untagged_days = 1
+
+# ============================================================================
+# GitHub Actions IAM User Configuration
+# ============================================================================
+
+# Create IAM user for GitHub Actions
+ecr_create_github_actions_user = true
+
+# Name of the IAM user (will be prepended with cluster name)
+# Final name: {cluster_name}-{user_name}
+# Example: octopus-workers-github-actions-votingapp
+ecr_github_actions_user_name = "github-actions-votingapp"
+
+# Create access key for the user
+ecr_create_access_key = true
+
+# Store credentials in AWS Secrets Manager (recommended)
+ecr_store_credentials_in_secrets_manager = true
+
+# Secret recovery window (0-30 days, 0 means immediate deletion)
+ecr_secret_recovery_window_days = 7
+
+# ============================================================================
+# ECR Resource Tagging
+# ============================================================================
+
+ecr_common_tags = {
+  Application = "VotingApp"
+  ManagedBy   = "Terraform"
+  Component   = "ECR"
+  Environment = "sandbox"
+  Owner       = "[email protected]"
+  Project     = "D&D Voting Demo"
+}
+
+# ============================================================================
+# ArgoCD Configuration (Optional)
+# ============================================================================
+
+# Install ArgoCD for GitOps workflows
+install_argocd = false
+
+# ArgoCD Helm Chart Version
+# argocd_chart_version = "7.7.9"
+
+# ArgoCD Namespace
+# argocd_namespace = "argocd"
+
+# ArgoCD Server Configuration
+# argocd_domain                = "argocd.example.com"
+# argocd_server_service_type   = "LoadBalancer"  # ClusterIP, NodePort, or LoadBalancer
+# argocd_server_insecure       = false           # Set to true to disable TLS
+
+# ArgoCD High Availability (Production)
+# argocd_redis_ha_enabled         = true
+# argocd_controller_replicas      = 2
+# argocd_server_replicas          = 2
+# argocd_repo_server_replicas     = 2
+# argocd_applicationset_replicas  = 2
+
+# ArgoCD Metrics
+# argocd_metrics_enabled = true
+
+# ArgoCD Resource Limits
+# argocd_server_resources_requests_cpu    = "250m"
+# argocd_server_resources_requests_memory = "256Mi"
+# argocd_server_resources_limits_cpu      = "500m"
+# argocd_server_resources_limits_memory   = "512Mi"
+
+# ArgoCD Custom Values File (optional)
+# argocd_values_file = "argocd-values.yaml"
+
+# ArgoCD IRSA Configuration (for AWS integrations)
+# create_argocd_irsa_role  = true
+# argocd_irsa_role_name    = "argocd-server-role"
+# argocd_enable_ecr_access = true  # Allow ArgoCD to pull from ECR
+
+# ============================================================================
+# ArgoCD Ingress Configuration (Optional ALB with Route53 and ACM)
+# ============================================================================
+
+# Enable ALB Ingress for ArgoCD
+# argocd_create_ingress = true
+
+# Route53 Configuration
+# argocd_route53_zone_name  = "example.com"           # Your Route53 hosted zone
+# argocd_ingress_subdomain  = "argocd"                # Creates argocd.example.com
+# argocd_create_route53_record = true
+
+# ACM Certificate Configuration
+# argocd_create_certificate = true                    # Create new certificate
+# argocd_certificate_san_domains = []                 # Additional SANs if needed
+
+# Or use existing certificate
+# argocd_create_certificate = false
+# argocd_existing_certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/xxx"
+
+# ALB Configuration
+# argocd_ingress_scheme = "internet-facing"           # or "internal" for private ALB
+# argocd_alb_hosted_zone_id = "Z35SXDOTRQ7X7K"       # ALB hosted zone (varies by region)
+# # us-east-1: Z35SXDOTRQ7X7K
+# # us-west-2: Z1H1FL5HABSF5
+# # eu-west-1: Z32O12XQLNTSW2
+# # See: https://docs.aws.amazon.com/general/latest/gr/elb.html
+
+# Additional ingress annotations (optional)
+# argocd_ingress_annotations = {
+#   "alb.ingress.kubernetes.io/load-balancer-name" = "argocd-alb"
+#   "alb.ingress.kubernetes.io/tags" = "Environment=Production"
+# }
+
+# AWS Load Balancer Controller
+# argocd_install_alb_controller = true                # Install controller
+# argocd_alb_controller_version = "1.8.1"
+# argocd_create_alb_controller_role = true            # Create IRSA role
+# argocd_create_alb_controller_policy = true          # Create IAM policy
+
+# Or use existing ALB controller
+# argocd_install_alb_controller = false               # Controller already installed
+# argocd_create_alb_controller_role = false
+# argocd_existing_alb_controller_role_arn = "arn:aws:iam::123456789012:role/AmazonEKSLoadBalancerControllerRole"
+
+# ============================================================================
+# Octopus ArgoCD Gateway Configuration (Optional)
+# ============================================================================
+
+# Install Octopus ArgoCD Gateway
+install_octopus_argocd_gateway = false
+
+# Gateway Helm Chart Version
+# gateway_chart_version = "1.*.*"
+
+# Gateway Namespace
+# gateway_namespace = "octopus-argocd-gateway"
+
+# Gateway Service Configuration
+# gateway_url                = "http://octopus-argocd-gateway.octopus-argocd-gateway.svc.cluster.local"
+# gateway_port               = 8080
+# gateway_service_type       = "ClusterIP"  # ClusterIP, NodePort, or LoadBalancer
+# gateway_service_port       = 8080
+
+# Gateway Scaling
+# gateway_replica_count = 1
+
+# Gateway Resource Limits
+# gateway_resources_requests_cpu    = "100m"
+# gateway_resources_requests_memory = "128Mi"
+# gateway_resources_limits_cpu      = "500m"
+# gateway_resources_limits_memory   = "512Mi"
+
+# Gateway Metrics
+# gateway_enable_metrics = true
+
+# ============================================================================
+# Gateway ArgoCD Connection (Manual Configuration)
+# ============================================================================
+# Only needed if install_argocd = false
+# If ArgoCD is installed by Terraform, these are auto-configured
+
+# ArgoCD Server URL (leave empty to auto-detect if ArgoCD installed by Terraform)
+# gateway_argocd_server_url = "https://argocd-server.argocd.svc.cluster.local"
+
+# ArgoCD Username
+# gateway_argocd_username = "admin"
+
+# ArgoCD Password (leave empty to use auto-generated if ArgoCD installed by Terraform)
+# gateway_argocd_password = "your-argocd-password"
+
+# ============================================================================
+# Gateway IRSA Configuration (Optional)
+# ============================================================================
+
+# Create IAM role for Gateway service account
+# create_gateway_irsa_role = false
+# gateway_irsa_role_name   = "octopus-argocd-gateway-role"
+
+# Custom IAM policy JSON for Gateway (optional)
+# gateway_irsa_policy_json = jsonencode({
+#   Version = "2012-10-17"
+#   Statement = [{
+#     Effect   = "Allow"
+#     Action   = ["s3:GetObject"]
+#     Resource = ["arn:aws:s3:::my-bucket/*"]
+#   }]
+# })
+
+# ============================================================================
+# Gateway Custom Values File
+# ============================================================================
+
+# gateway_values_file = "gateway-values.yaml"
+
+# ============================================================================
+# Configuration Scenarios
+# ============================================================================
+
+# ============================================================================
 # Scenario 1: Complete new setup with EFS (Recommended)
-# --------------------------------------------------------
+# ============================================================================
 # create_eks_cluster     = true
 # create_efs             = true
 # nfs_server             = ""
 # create_worker_pool     = true
 # install_nfs_csi_driver = true
 
+# ============================================================================
 # Scenario 2: Use existing cluster, create EFS
-# --------------------------------------------------------
+# ============================================================================
 # create_eks_cluster = false
 # eks_cluster_name   = "my-existing-cluster"
 # create_efs         = true
 # nfs_server         = ""
 
+# ============================================================================
 # Scenario 3: Use existing EFS
-# --------------------------------------------------------
+# ============================================================================
 # create_efs = false
 # nfs_server = "fs-existing.efs.us-east-1.amazonaws.com"
 
+# ============================================================================
 # Scenario 4: No shared storage needed
-# --------------------------------------------------------
+# ============================================================================
 # install_nfs_csi_driver = false
 # create_efs             = false
 
+# ============================================================================
 # Scenario 5: High-performance configuration
-# --------------------------------------------------------
+# ============================================================================
 # create_efs                          = true
 # efs_performance_mode                = "maxIO"
 # efs_throughput_mode                 = "provisioned"
 # efs_provisioned_throughput_in_mibps = 200
 # enable_efs_lifecycle_policy         = false
 
+# ============================================================================
 # Scenario 6: Cost-optimized configuration
-# --------------------------------------------------------
+# ============================================================================
 # create_efs                  = true
 # efs_throughput_mode         = "bursting"
 # enable_efs_lifecycle_policy = true
 # efs_transition_to_ia        = "AFTER_7_DAYS"
+
+# ============================================================================
+# ECR Scenarios
+# ============================================================================
+
+# ============================================================================
+# Scenario 1: Basic ECR setup for development
+# ============================================================================
+# ecr_repository_prefix    = "dev"
+# ecr_lifecycle_keep_count = 5
+# ecr_lifecycle_untagged_days = 1
+
+# Result: octopus-workers-dev-vote, octopus-workers-dev-worker, octopus-workers-dev-result
+
+# ============================================================================
+# Scenario 2: Production ECR with immutable tags
+# ============================================================================
+# ecr_repository_prefix      = "prod"
+# ecr_image_tag_mutability   = "IMMUTABLE"
+# ecr_lifecycle_keep_count   = 30
+# ecr_lifecycle_untagged_days = 7
+# ecr_encryption_type        = "KMS"
+# ecr_kms_key_arn            = "arn:aws:kms:us-east-1:123456789012:key/xxx"
+
+# ============================================================================
+# Scenario 3: Multiple sandbox environments
+# ============================================================================
+# For Sandbox 1:
+# ecr_repository_prefix = "pov-sandbox-1"
+
+# For Sandbox 2 (in separate terraform workspace or directory):
+# ecr_repository_prefix = "pov-sandbox-2"
+
+# Results in:
+# - octopus-workers-pov-sandbox-1-vote
+# - octopus-workers-pov-sandbox-2-vote
+
+# ============================================================================
+# Scenario 4: ECR without Secrets Manager (manual credential management)
+# ============================================================================
+# ecr_store_credentials_in_secrets_manager = false
+# # Then retrieve from terraform outputs
+
+# ============================================================================
+# Scenario 5: Minimal ECR setup (no IAM user creation)
+# ============================================================================
+# ecr_create_github_actions_user = false
+# # Use existing IAM credentials
+
+# ============================================================================
+# ArgoCD Scenarios
+# ============================================================================
+
+# Scenario 1: Basic ArgoCD installation with LoadBalancer
+# --------------------------------------------------------
+# install_argocd             = true
+# argocd_server_service_type = "LoadBalancer"
+# argocd_domain              = "argocd.example.com"
+
+# Scenario 2: High-availability ArgoCD for production
+# --------------------------------------------------------
+# install_argocd                  = true
+# argocd_redis_ha_enabled         = true
+# argocd_controller_replicas      = 2
+# argocd_server_replicas          = 2
+# argocd_repo_server_replicas     = 2
+# argocd_server_service_type      = "LoadBalancer"
+# create_argocd_irsa_role         = true
+# argocd_enable_ecr_access        = true
+
+# Scenario 3: ArgoCD with ClusterIP (use with Ingress/port-forward)
+# --------------------------------------------------------
+# install_argocd             = true
+# argocd_server_service_type = "ClusterIP"
+# argocd_domain              = "argocd.local"
+
+# Scenario 4: ArgoCD with custom values file
+# --------------------------------------------------------
+# install_argocd      = true
+# argocd_values_file  = "my-argocd-values.yaml"
+
+# ============================================================================
+# ArgoCD Ingress Scenarios
+# ============================================================================
+
+# Scenario 1: Complete ingress setup with new certificate
+# --------------------------------------------------------
+# install_argocd               = true
+# argocd_create_ingress        = true
+# argocd_route53_zone_name     = "example.com"
+# argocd_ingress_subdomain     = "argocd"
+# argocd_create_certificate    = true
+# argocd_install_alb_controller = true
+
+# Scenario 2: Ingress with existing certificate
+# --------------------------------------------------------
+# install_argocd                      = true
+# argocd_create_ingress               = true
+# argocd_route53_zone_name            = "example.com"
+# argocd_create_certificate           = false
+# argocd_existing_certificate_arn     = "arn:aws:acm:us-east-1:123456789012:certificate/xxx"
+# argocd_install_alb_controller       = true
+
+# Scenario 3: Internal ALB (private ArgoCD)
+# --------------------------------------------------------
+# install_argocd               = true
+# argocd_create_ingress        = true
+# argocd_route53_zone_name     = "internal.example.com"
+# argocd_ingress_scheme        = "internal"
+# argocd_install_alb_controller = true
+
+# Scenario 4: ArgoCD + Gateway with ingress
+# --------------------------------------------------------
+# # ArgoCD with ingress
+# install_argocd                  = true
+# argocd_create_ingress           = true
+# argocd_route53_zone_name        = "example.com"
+# argocd_ingress_subdomain        = "argocd"
+# argocd_create_certificate       = true
+# argocd_install_alb_controller   = true
+# 
+# # Gateway (auto-configured to use ingress URL)
+# install_octopus_argocd_gateway = true
+# gateway_service_type           = "LoadBalancer"
+# # Gateway will automatically use: https://argocd.example.com
+
+# ============================================================================
+# Gateway Scenarios
+# ============================================================================
+
+# Scenario 1: Gateway with auto-detected ArgoCD (recommended)
+# --------------------------------------------------------
+# install_argocd                 = true
+# install_octopus_argocd_gateway = true
+# gateway_service_type           = "LoadBalancer"
+
+# Scenario 2: Gateway with existing ArgoCD installation
+# --------------------------------------------------------
+# install_argocd                 = false
+# install_octopus_argocd_gateway = true
+# gateway_argocd_server_url      = "https://argocd.example.com"
+# gateway_argocd_username        = "admin"
+# gateway_argocd_password        = "your-password"
+# gateway_service_type           = "LoadBalancer"
+
+# Scenario 3: Gateway with ClusterIP (internal access only)
+# --------------------------------------------------------
+# install_octopus_argocd_gateway = true
+# gateway_service_type           = "ClusterIP"
+
+# Scenario 4: High-availability Gateway
+# --------------------------------------------------------
+# install_octopus_argocd_gateway = true
+# gateway_replica_count          = 3
+# gateway_service_type           = "LoadBalancer"
+
+# Scenario 5: Complete ArgoCD + Gateway setup
+# --------------------------------------------------------
+# # ArgoCD
+# install_argocd                  = true
+# argocd_server_service_type      = "LoadBalancer"
+# argocd_redis_ha_enabled         = true
+# argocd_controller_replicas      = 2
+# argocd_server_replicas          = 2
+# 
+# # Gateway (auto-configured to use ArgoCD)
+# install_octopus_argocd_gateway = true
+# gateway_service_type           = "LoadBalancer"
+# gateway_replica_count          = 2
+
+# ============================================================================
+# Complete Production Setup Example
+# ============================================================================
+# 
+# # AWS & EKS
+# aws_region          = "us-east-1"
+# aws_account_id      = "123456789012"
+# create_eks_cluster  = true
+# eks_cluster_name    = "octopus-workers-prod"
+# eks_cluster_version = "1.31"
+# environment         = "prod"
+# 
+# # VPC & Networking
+# vpc_id = "vpc-xxxxx"
+# subnet_ids = ["subnet-xxxxx", "subnet-yyyyy", "subnet-zzzzz"]
+# 
+# # Octopus Deploy
+# octopus_server_url       = "https://company.octopus.app"
+# octopus_polling_url      = "https://polling.company.octopus.app"
+# octopus_api_key          = "API-XXXXXXXX"
+# octopus_space_name       = "Production"
+# octopus_worker_count     = 3
+# create_worker_pool       = true
+# oidc_role_arn            = "arn:aws:iam::123456789012:role/OctopusECSRole"
+# 
+# # Storage (EFS)
+# install_nfs_csi_driver      = true
+# create_efs                  = true
+# efs_throughput_mode         = "elastic"
+# enable_efs_lifecycle_policy = true
+# 
+# # ECR Repositories
+# ecr_repository_prefix                    = "prod"
+# ecr_image_tag_mutability                 = "IMMUTABLE"
+# ecr_lifecycle_keep_count                 = 30
+# ecr_create_github_actions_user           = true
+# ecr_store_credentials_in_secrets_manager = true
+# 
+# # ArgoCD with Ingress
+# install_argocd                  = true
+# argocd_create_ingress           = true
+# argocd_route53_zone_name        = "company.com"
+# argocd_ingress_subdomain        = "argocd"
+# argocd_create_certificate       = true
+# argocd_install_alb_controller   = true
+# argocd_redis_ha_enabled         = true
+# argocd_controller_replicas      = 2
+# argocd_server_replicas          = 2
+# argocd_repo_server_replicas     = 2
+# create_argocd_irsa_role         = true
+# argocd_enable_ecr_access        = true
+# 
+# # Octopus ArgoCD Gateway
+# install_octopus_argocd_gateway = true
+# gateway_service_type           = "LoadBalancer"
+# gateway_replica_count          = 2
+# create_gateway_irsa_role       = false
+
+# ============================================================================
+# ECR Configuration Examples by Environment
+# ============================================================================
+
+# Development Environment:
+# eks_cluster_name      = "votingapp-dev"
+# ecr_repository_prefix = "dev"
+# Result: votingapp-dev-dev-vote, votingapp-dev-dev-worker, votingapp-dev-dev-result
+
+# Staging Environment:
+# eks_cluster_name      = "votingapp-staging"
+# ecr_repository_prefix = "staging"
+# ecr_lifecycle_keep_count = 20
+# Result: votingapp-staging-staging-vote, etc.
+
+# Production Environment:
+# eks_cluster_name         = "votingapp-prod"
+# ecr_repository_prefix    = "prod"
+# ecr_image_tag_mutability = "IMMUTABLE"
+# ecr_lifecycle_keep_count = 50
+# ecr_encryption_type      = "KMS"
+# Result: votingapp-prod-prod-vote, etc.
+
+# Multiple Clusters in Same Account:
+# Cluster 1:
+# eks_cluster_name      = "octopus-workers"
+# ecr_repository_prefix = "pov-sandbox-1"
+# Result: octopus-workers-pov-sandbox-1-vote, etc.
+
+# Cluster 2 (separate workspace/directory):
+# eks_cluster_name      = "octopus-workers-2"
+# ecr_repository_prefix = "pov-sandbox-1"
+# Result: octopus-workers-2-pov-sandbox-1-vote, etc.
+
+# ============================================================================
+# IMPORTANT NOTES
+# ============================================================================
+# 
+# 1. Subnet Tags (CRITICAL for ALB Ingress):
+#    For internet-facing ALB: kubernetes.io/role/elb=1
+#    For internal ALB: kubernetes.io/role/internal-elb=1
+# 
+# 2. Trust Policy Update:
+#    Your oidc_role_arn MUST have BOTH OIDC providers in trust policy
+#    Run: terraform output complete_trust_policy_example
+# 
+# 3. DNS Propagation:
+#    Certificate validation can take 5-10 minutes
+#    DNS propagation can take 5-10 minutes
+# 
+# 4. Security:
+#    - Never commit terraform.tfvars to git
+#    - Use .gitignore to exclude it
+#    - Consider using secrets management (AWS Secrets Manager, Vault, etc.)
+# 
+# 5. Costs:
+#    - EKS Auto Mode: Pay per pod
+#    - ALB: ~$16/month per ALB
+#    - EFS: Pay for storage used + throughput
+#    - Route53: $0.50/month per hosted zone
+#    - ACM: Free for public certificates
+#    - ECR: $0.10/GB/month storage, free scanning
+#    - Secrets Manager: $0.40/month per secret
+# 
+# 6. ECR Repository Naming:
+#    All ECR repositories are named: {cluster_name}-{prefix}-{service}
+#    This allows multiple clusters to have separate ECR repositories
+#    Example: octopus-workers-pov-sandbox-1-vote
+# 
+# 7. GitHub Actions Setup:
+#    After applying, run: terraform output ecr_full_prefix
+#    Use this value for ECR_REPOSITORY_PREFIX in GitHub Actions workflow
+
+# ============================================================================
+# Argo Rollouts Configuration (Optional)
+# ============================================================================
+
+# Install Argo Rollouts for progressive delivery (canary, blue-green)
+install_argo_rollouts = false
+
+# Argo Rollouts Helm Chart Version
+# argo_rollouts_chart_version = "2.37.7"
+
+# Argo Rollouts Namespace
+# argo_rollouts_namespace = "argo-rollouts"
+
+# Argo Rollouts Controller Configuration
+# argo_rollouts_controller_replicas = 2
+
+# Argo Rollouts Metrics
+# argo_rollouts_metrics_enabled = true
+# argo_rollouts_service_monitor_enabled = false  # Enable if using Prometheus Operator
+
+# Argo Rollouts Dashboard (Optional UI)
+# argo_rollouts_dashboard_enabled = true
+# argo_rollouts_dashboard_service_type = "ClusterIP"  # ClusterIP, NodePort, or LoadBalancer
+
+# Argo Rollouts Resource Limits
+# argo_rollouts_controller_resources_requests_cpu    = "100m"
+# argo_rollouts_controller_resources_requests_memory = "128Mi"
+# argo_rollouts_controller_resources_limits_cpu      = "500m"
+# argo_rollouts_controller_resources_limits_memory   = "512Mi"
+
+# Argo Rollouts Custom Values File (optional)
+# argo_rollouts_values_file = "argo-rollouts-values.yaml"
+
+# Argo Rollouts IRSA Configuration (for AWS integrations)
+# create_argo_rollouts_irsa_role = false
+# argo_rollouts_irsa_role_name = "argo-rollouts-controller-role"
+# argo_rollouts_enable_cloudwatch_access = false  # Enable CloudWatch metrics access
+
+# ============================================================================
+# Argo Rollouts Scenarios
+# ============================================================================
+
+# Scenario 1: Basic Argo Rollouts installation
+# --------------------------------------------------------
+# install_argo_rollouts = true
+# argo_rollouts_dashboard_enabled = true
+# argo_rollouts_dashboard_service_type = "LoadBalancer"
+
+# Scenario 2: High-availability Argo Rollouts for production
+# --------------------------------------------------------
+# install_argo_rollouts = true
+# argo_rollouts_controller_replicas = 3
+# argo_rollouts_metrics_enabled = true
+# argo_rollouts_service_monitor_enabled = true  # If using Prometheus Operator
+# argo_rollouts_dashboard_enabled = true
+
+# Scenario 3: Argo Rollouts with CloudWatch metrics analysis
+# --------------------------------------------------------
+# install_argo_rollouts = true
+# create_argo_rollouts_irsa_role = true
+# argo_rollouts_enable_cloudwatch_access = true
+
+# Scenario 4: Argo Rollouts with ArgoCD (GitOps + Progressive Delivery)
+# --------------------------------------------------------
+# # ArgoCD for GitOps
+# install_argocd = true
+# argocd_server_service_type = "LoadBalancer"
+# 
+# # Argo Rollouts for progressive delivery
+# install_argo_rollouts = true
+# argo_rollouts_dashboard_enabled = true
+
+# Scenario 5: Complete progressive delivery stack
+# --------------------------------------------------------
+# # ArgoCD with ingress
+# install_argocd = true
+# argocd_create_ingress = true
+# argocd_route53_zone_name = "example.com"
+# argocd_ingress_subdomain = "argocd"
+# 
+# # Argo Rollouts with HA
+# install_argo_rollouts = true
+# argo_rollouts_controller_replicas = 2
+# argo_rollouts_dashboard_enabled = true
+# argo_rollouts_dashboard_service_type = "LoadBalancer"
+# 
+# # CloudWatch integration for automated analysis
+# create_argo_rollouts_irsa_role = true
+# argo_rollouts_enable_cloudwatch_access = true
+
+# ============================================================================
+# Progressive Delivery Use Cases
+# ============================================================================
+
+# Development Environment:
+# install_argo_rollouts = true
+# argo_rollouts_controller_replicas = 1
+# argo_rollouts_dashboard_enabled = true
+
+# Production Environment:
+# install_argo_rollouts = true
+# argo_rollouts_controller_replicas = 3
+# argo_rollouts_metrics_enabled = true
+# argo_rollouts_service_monitor_enabled = true
+# create_argo_rollouts_irsa_role = true
+# argo_rollouts_enable_cloudwatch_access = true
+
+# ============================================================================
+# IMPORTANT NOTES FOR ARGO ROLLOUTS
+# ============================================================================
+# 
+# 1. Progressive Delivery Strategies:
+#    - Canary: Gradually shift traffic to new version with automated analysis
+#    - Blue-Green: Deploy new version alongside old, switch traffic instantly
+#    - Traffic management via service mesh or ingress controllers
+# 
+# 2. Kubectl Plugin:
+#    Install the Argo Rollouts kubectl plugin for easier management:
+#    curl -LO https://github.com/argoproj/argo-rollouts/releases/latest/download/kubectl-argo-rollouts-linux-amd64
+#    chmod +x kubectl-argo-rollouts-linux-amd64
+#    sudo mv kubectl-argo-rollouts-linux-amd64 /usr/local/bin/kubectl-argo-rollouts
+# 
+# 3. Integration with ArgoCD:
+#    - ArgoCD handles GitOps synchronization
+#    - Argo Rollouts manages progressive delivery strategy
+#    - Both work together seamlessly using Rollout CRDs
+# 
+# 4. Metrics Providers:
+#    - Prometheus, Datadog, New Relic, CloudWatch, and more
+#    - Automated analysis based on metrics during rollouts
+#    - Define success/failure criteria in AnalysisTemplate CRDs
+# 
+# 5. Traffic Management:
+#    - Service mesh: Istio, Linkerd, SMI
+#    - Ingress controllers: ALB, NGINX, Traefik
+#    - Native Kubernetes services
+# 
+# 6. Dashboard Access:
+#    - If ClusterIP: kubectl port-forward svc/argo-rollouts-dashboard -n argo-rollouts 3100:3100
+#    - Then visit: http://localhost:3100
+#    - If LoadBalancer: Get external IP/hostname from kubectl get svc
+# 
+# 7. Common Commands:
+#    - List rollouts: kubectl get rollouts -A
+#    - Watch rollout: kubectl argo rollouts get rollout <name> -n <ns> --watch
+#    - Promote: kubectl argo rollouts promote <name> -n <ns>
+#    - Abort: kubectl argo rollouts abort <name> -n <ns>
+# ============================================================================
+# Octopus Kubernetes Agent Configuration (Optional Deployment Target)
+# ============================================================================
+
+# Install Octopus Kubernetes Agent as a deployment target
+install_octopus_agent = false
+
+# Agent Basic Configuration
+# Agent name defaults to EKS cluster name if not specified
+# octopus_agent_name = "custom-agent-name"  # Optional: override default
+octopus_agent_namespace = "octopus-agent"
+
+# Note: Agent now uses the octopus_api_key (defined in main configuration)
+# No need to specify bearer token - API key is stored in a Kubernetes secret automatically
+
+# ============================================================================
+# Deployment Target Configuration
+# ============================================================================
+
+# Environments the agent can deploy to
+octopus_agent_environments = ["development", "test", "production"]
+
+# Target tags for deployment targeting
+octopus_agent_tags = ["argocd", "argo-rollouts"]
+
+# Default Kubernetes namespace for deployments
+octopus_agent_default_namespace = "octopus"
+
+# ============================================================================
+# Kubernetes Monitor Configuration
+# ============================================================================
+
+# Enable Kubernetes monitoring (shows cluster resources in Octopus UI)
+octopus_agent_k8s_monitor_enabled = true
+
+# gRPC URL for monitor communication
+# Format: grpc://hostname:port
+octopus_agent_k8s_monitor_grpc_url = "grpc://dvb-pov-sandbox-1.octopus.app:8443"
+
+# Note: Monitor now uses the octopus_api_key (defined in main configuration)
+# No need to specify a separate monitor token
+
+# ============================================================================
+# Agent IAM Configuration (IRSA)
+# ============================================================================
+
+# Create IAM role for agent service account
+create_agent_sa_role = false
+agent_sa_role_name   = "octopus-agent-sa-role"
+
+# Or use existing role
+# agent_sa_role_arn = "arn:aws:iam::123456789012:role/octopus-agent-sa-role"
+
+# ============================================================================
+# Agent Resource Configuration
+# ============================================================================
+
+octopus_agent_cpu_request    = "100m"
+octopus_agent_memory_request = "128Mi"
+octopus_agent_cpu_limit      = "500m"
+octopus_agent_memory_limit   = "512Mi"
+
+# ============================================================================
+# Agent Scenarios
+# ============================================================================
+
+# Scenario 1: Basic agent for deployment target
+# --------------------------------------------------------
+# install_octopus_agent           = true
+# # Agent name defaults to cluster name (e.g., "octopus-workers")
+# octopus_agent_environments      = ["development"]
+# octopus_agent_k8s_monitor_enabled = false
+
+# Scenario 2: Agent with custom name and Kubernetes monitoring
+# --------------------------------------------------------
+# install_octopus_agent           = true
+# octopus_agent_name              = "production-cluster"  # Override default
+# octopus_agent_environments      = ["production"]
+# octopus_agent_tags              = ["production", "k8s"]
+# octopus_agent_k8s_monitor_enabled = true
+# octopus_agent_k8s_monitor_grpc_url = "grpc://your-instance.octopus.app:8443"
+
+# Scenario 3: Agent with ArgoCD/Argo Rollouts tags
+# --------------------------------------------------------
+# install_octopus_agent           = true
+# # Agent name: "gitops-cluster" (or defaults to cluster name)
+# octopus_agent_name              = "gitops-cluster"
+# octopus_agent_environments      = ["development", "staging", "production"]
+# octopus_agent_tags              = ["argocd", "argo-rollouts", "gitops"]
+# octopus_agent_default_namespace = "apps"
+
+# Scenario 4: Agent with IRSA for AWS resources
+# --------------------------------------------------------
+# install_octopus_agent           = true
+# create_agent_sa_role            = true
+# agent_sa_role_name              = "octopus-agent-eks-role"
+# octopus_agent_environments      = ["production"]
+
+# Scenario 5: Multiple namespaces strategy
+# --------------------------------------------------------
+# install_octopus_agent           = true
+# # Agent name defaults to cluster name
+# octopus_agent_environments      = ["dev", "test", "prod"]
+# octopus_agent_default_namespace = "default"
+# # Use Octopus deployment process to specify different namespaces
+
+# Scenario 6: Combined Workers + Agent setup
+# --------------------------------------------------------
+# # Workers for runbook automation
+# octopus_worker_pool_name = "EKS Workers"
+# octopus_worker_count     = 2
+# 
+# # Agent for Kubernetes deployments (uses cluster name by default)
+# install_octopus_agent           = true
+# octopus_agent_environments      = ["development", "production"]
+# octopus_agent_tags              = ["k8s", "containers"]
+
+# ============================================================================
+# IMPORTANT NOTES FOR AGENT
+# ============================================================================
+# 
+# 1. API Key Authentication:
+#    - Agent uses the octopus_api_key (from main Octopus configuration)
+#    - No bearer token required - simpler and more consistent
+#    - Helm chart creates and manages the secret automatically
+#    - Secret is created during Helm installation
+#    - Secret is managed by Helm lifecycle (updates with terraform apply)
+# 
+# 2. Agent Name:
+#    - Defaults to EKS cluster name if not specified
+#    - Example: cluster name "octopus-workers" → agent name "octopus-workers"
+#    - Can be overridden by setting octopus_agent_name variable
+#    - Registered in Octopus as a deployment target with this name
+# 
+# 3. Agent vs Worker:
+#    - Agent: Deployment target for deploying TO Kubernetes
+#    - Worker: Execution environment for running deployment steps
+#    - You can use both in the same cluster for different purposes
+# 
+# 4. Kubernetes Monitor:
+#    - Shows cluster resources (pods, services, deployments) in Octopus UI
+#    - Navigate to Operations -> Kubernetes Resources to view
+#    - gRPC port is typically 8443 for Octopus Cloud
+#    - Uses same API key as agent for authentication
+# 
+# 5. Environments and Tags:
+#    - Environments: Controls which Octopus environments can deploy here
+#    - Tags: Additional targeting criteria for deployments
+#    - Use tags for role-based targeting (e.g., "web", "api", "database")
+# 
+# 6. Default Namespace:
+#    - Sets the default Kubernetes namespace for deployments
+#    - Can be overridden in deployment process
+#    - Consider using "default" or application-specific namespace
+# 
+# 7. IRSA Configuration:
+#    - Agent service account can assume IAM roles
+#    - Useful for deploying resources that need AWS access
+#    - Same trust policy requirements as workers
+# 
+# 8. Resource Limits:
+#    - Agent is lightweight compared to workers
+#    - Default values (100m CPU, 128Mi memory) are usually sufficient
+#    - Increase if deploying large manifests or many resources
+# 
+# 9. Security:
+#    - API key is stored in a Kubernetes secret by Helm
+#    - Secret is base64 encoded automatically by Kubernetes
+#    - Never commit API keys to version control
+#    - Consider using AWS Secrets Manager or Vault for API key storage
+#    - Rotate API keys periodically in Octopus Deploy
+#    - Helm manages secret lifecycle (created/updated with chart)
+# 
+# 10. High Availability:
+#     - Agent runs as a single pod by default
+#     - For HA, deploy multiple agents with different names
+#     - Or use agent redundancy in Machine Policies
+# 
+# 11. Cleanup:
+#     - When destroyed, Terraform attempts to deregister agent
+#     - Manual cleanup may be needed in Octopus UI
+#     - Check Infrastructure -> Deployment Targets

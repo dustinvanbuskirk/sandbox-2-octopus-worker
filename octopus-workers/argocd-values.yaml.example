@@ -1,0 +1,245 @@
+# ArgoCD Custom Values Example
+# Copy this file to argocd-values.yaml and customize as needed
+# Reference: https://github.com/argoproj/argo-helm/blob/main/charts/argo-cd/values.yaml
+
+# Global configuration
+global:
+  domain: argocd.sales-dev.codefresh.io
+  
+  # Additional labels for all resources
+  additionalLabels: {}
+  
+  # Image pull secrets
+  imagePullSecrets: []
+
+# ============================================================================
+# Server Configuration
+# ============================================================================
+server:
+  replicas: 2
+  
+  # Service configuration
+  service:
+    type: LoadBalancer
+    # Uncomment to use specific LoadBalancer IP
+    # loadBalancerIP: "1.2.3.4"
+    
+    # Uncomment for AWS LoadBalancer annotations
+    # annotations:
+    #   service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+    #   service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+  
+  # Run in insecure mode (disable TLS)
+  insecure: false
+  
+  # Resources
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  
+  # Metrics
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false  # Set to true if using Prometheus Operator
+  
+  # Ingress configuration (if using Ingress instead of LoadBalancer)
+  ingress:
+    enabled: false
+    # ingressClassName: nginx
+    # annotations:
+    #   cert-manager.io/cluster-issuer: letsencrypt-prod
+    # hosts:
+    #   - argocd.example.com
+    # tls:
+    #   - secretName: argocd-tls
+    #     hosts:
+    #       - argocd.example.com
+
+# ============================================================================
+# Application Controller Configuration
+# ============================================================================
+controller:
+  replicas: 2
+  
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+
+# ============================================================================
+# Repo Server Configuration
+# ============================================================================
+repoServer:
+  replicas: 2
+  
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+
+# ============================================================================
+# ApplicationSet Controller Configuration
+# ============================================================================
+applicationSet:
+  replicas: 2
+  
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+
+# ============================================================================
+# Redis Configuration
+# ============================================================================
+redis:
+  enabled: true
+  
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+# ============================================================================
+# Redis HA Configuration (for production)
+# ============================================================================
+redis-ha:
+  enabled: false  # Set to true for HA
+  
+  # When enabled, Redis HA will be used instead of standalone Redis
+  # replicas: 3
+  # resources:
+  #   requests:
+  #     cpu: 100m
+  #     memory: 128Mi
+  #   limits:
+  #     cpu: 200m
+  #     memory: 256Mi
+
+# ============================================================================
+# Dex (SSO) Configuration
+# ============================================================================
+dex:
+  enabled: false  # Enable for SSO
+  
+  # Example: GitHub SSO
+  # enabled: true
+  # config:
+  #   connectors:
+  #     - type: github
+  #       id: github
+  #       name: GitHub
+  #       config:
+  #         clientID: $GITHUB_CLIENT_ID
+  #         clientSecret: $GITHUB_CLIENT_SECRET
+  #         orgs:
+  #           - name: your-github-org
+
+# ============================================================================
+# Notifications Controller
+# ============================================================================
+notifications:
+  enabled: true
+  
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  
+  # Example: Slack notifications
+  # notifiers:
+  #   service.slack: |
+  #     token: $slack-token
+  # templates:
+  #   template.app-deployed: |
+  #     message: |
+  #       Application {{.app.metadata.name}} is now running new version.
+  # triggers:
+  #   trigger.on-deployed: |
+  #     - when: app.status.operationState.phase in ['Succeeded']
+  #       send: [app-deployed]
+
+# ============================================================================
+# RBAC Configuration
+# ============================================================================
+configs:
+  # RBAC policy
+  rbac:
+    # Default policy (all users read-only)
+    policy.default: role:readonly
+    
+    # Custom policies
+    # policy.csv: |
+    #   p, role:org-admin, applications, *, */*, allow
+    #   p, role:org-admin, clusters, get, *, allow
+    #   p, role:org-admin, repositories, *, *, allow
+    #   g, your-github-org:team-name, role:org-admin
+  
+  # Repository credentials
+  # repositories:
+  #   myrepo:
+  #     url: https://github.com/your-org/your-repo
+  #     type: git
+  #     # For private repos:
+  #     # sshPrivateKey: |
+  #     #   -----BEGIN OPENSSH PRIVATE KEY-----
+  #     #   ...
+  #     #   -----END OPENSSH PRIVATE KEY-----
+  
+  # Known hosts for SSH
+  # ssh:
+  #   knownHosts: |
+  #     github.com ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAQEAq2A7hRGmdnm9tUDbO9IDSwBK6TbQa+PXYPCPy6rbTrTtw7PHkccKrpp0yVhp5HdEIcKr6pLlVDBfOLX9QUsyCOV0wzfjIJNlGEYsdlLJizHhbn2mUjvSAHQqZETYP81eFzLQNnPHt4EVVUh7VfDESU84KezmD5QlWpXLmvU31/yMf+Se8xhHTvKSCZIFImWwoG6mbUoWf9nzpIoaSjB+weqqUUmpaaasXVal72J+UX2B+2RPW3RcT0eOzQgqlJL3RKrTJvdsjE3JEAvGq3lGHSZXy28G3skua2SmVi/w4yCE6gbODqnTWlg7+wC604ydGXA8VJiS5ap43JXiUFFAaQ==
+  
+  # ArgoCD configuration
+  # params:
+  #   # Application reconciliation timeout
+  #   timeout.reconciliation: 180s
+  #   # Enable anonymous access
+  #   server.insecure: false
+
+# ============================================================================
+# High Availability Settings
+# ============================================================================
+# For production environments, consider:
+# - Enable Redis HA
+# - Increase replica counts (2-3 for each component)
+# - Configure resource limits appropriately
+# - Enable metrics and monitoring
+# - Configure proper RBAC
+# - Set up SSO authentication
+# - Configure backup and disaster recovery

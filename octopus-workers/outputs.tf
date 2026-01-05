@@ -44,6 +44,24 @@ output "eks_oidc_issuer_url" {
   value       = local.oidc_issuer_url
 }
 
+output "eks_oidc_thumbprint" {
+  description = "OIDC provider thumbprint for verification"
+  value       = local.oidc_thumbprint
+}
+
+output "oidc_provider_details" {
+  description = "Detailed OIDC provider information for verification"
+  value = {
+    provider_url         = local.oidc_provider
+    provider_arn         = local.oidc_provider_arn
+    issuer_url           = local.oidc_issuer_url
+    thumbprint           = local.oidc_thumbprint
+    client_id_list       = ["sts.amazonaws.com"]
+    created_by_terraform = var.create_eks_cluster ? true : var.create_oidc_provider_for_existing
+    validated            = var.create_eks_cluster ? try(data.aws_iam_openid_connect_provider.cluster_verify[0].arn != "", false) : false
+  }
+}
+
 # ============================================================================
 # Octopus OIDC Provider Outputs
 # ============================================================================
@@ -154,6 +172,107 @@ output "oidc_trust_policy_json" {
   })
 }
 
+output "oidc_trust_policy_templates" {
+  description = "Trust policy templates for various IRSA use cases"
+  value = {
+    # Template 1: Basic service account trust policy
+    basic_service_account = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect = "Allow"
+        Principal = {
+          Federated = local.oidc_provider_arn
+        }
+        Action = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "${local.oidc_provider}:sub" = "system:serviceaccount:NAMESPACE:SERVICE_ACCOUNT_NAME"
+            "${local.oidc_provider}:aud" = "sts.amazonaws.com"
+          }
+        }
+      }]
+    })
+
+    # Template 2: Multiple service accounts
+    multiple_service_accounts = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect = "Allow"
+        Principal = {
+          Federated = local.oidc_provider_arn
+        }
+        Action = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringLike = {
+            "${local.oidc_provider}:sub" = [
+              "system:serviceaccount:NAMESPACE1:SERVICE_ACCOUNT1",
+              "system:serviceaccount:NAMESPACE2:SERVICE_ACCOUNT2"
+            ]
+          }
+          StringEquals = {
+            "${local.oidc_provider}:aud" = "sts.amazonaws.com"
+          }
+        }
+      }]
+    })
+
+    # Template 3: Wildcard namespace (use carefully)
+    wildcard_namespace = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect = "Allow"
+        Principal = {
+          Federated = local.oidc_provider_arn
+        }
+        Action = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringLike = {
+            "${local.oidc_provider}:sub" = "system:serviceaccount:*:SERVICE_ACCOUNT_NAME"
+          }
+          StringEquals = {
+            "${local.oidc_provider}:aud" = "sts.amazonaws.com"
+          }
+        }
+      }]
+    })
+
+    # Template 4: Combined with Octopus OIDC (for ECS deployment role)
+    combined_octopus_and_eks = jsonencode({
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Effect = "Allow"
+          Principal = {
+            Federated = "arn:aws:iam::${var.aws_account_id}:oidc-provider/${replace(var.octopus_server_url, "https://", "")}"
+          }
+          Action = "sts:AssumeRoleWithWebIdentity"
+          Condition = {
+            StringEquals = {
+              "${replace(var.octopus_server_url, "https://", "")}:aud" = replace(var.octopus_server_url, "https://", "")
+            }
+            StringLike = {
+              "${replace(var.octopus_server_url, "https://", "")}:sub" = "*"
+            }
+          }
+        },
+        {
+          Effect = "Allow"
+          Principal = {
+            Federated = local.oidc_provider_arn
+          }
+          Action = "sts:AssumeRoleWithWebIdentity"
+          Condition = {
+            StringEquals = {
+              "${local.oidc_provider}:sub" = "system:serviceaccount:octopus-workers:octopus-agent-scripts"
+              "${local.oidc_provider}:aud" = "sts.amazonaws.com"
+            }
+          }
+        }
+      ]
+    })
+  }
+}
+
 # ============================================================================
 # IAM Role Outputs
 # ============================================================================
@@ -194,7 +313,7 @@ output "efs_security_group_id" {
 
 output "nfs_server_used" {
   description = "NFS server address being used (created EFS or provided)"
-  value       = local.nfs_server_address
+  value       = var.nfs_server != "" ? var.nfs_server : (var.create_efs && var.install_nfs_csi_driver ? aws_efs_file_system.octopus_workers[0].dns_name : "Not configured")
 }
 
 # ============================================================================
@@ -312,6 +431,38 @@ output "verify_oidc" {
   value       = "aws iam list-open-id-connect-providers | grep ${local.oidc_provider}"
 }
 
+output "verify_oidc_provider" {
+  description = "Commands to verify OIDC provider is configured correctly"
+  value = <<-EOT
+    # 1. Verify OIDC provider exists in AWS
+    aws iam get-open-id-connect-provider --open-id-connect-provider-arn ${local.oidc_provider_arn}
+    
+    # 2. List all OIDC providers in account
+    aws iam list-open-id-connect-providers
+    
+    # 3. Verify EKS cluster OIDC issuer
+    aws eks describe-cluster --name ${local.cluster_name} --region ${var.aws_region} \
+      --query 'cluster.identity.oidc.issuer' --output text
+    
+    # 4. Compare thumbprints
+    echo "Expected thumbprint: ${local.oidc_thumbprint}"
+    aws iam get-open-id-connect-provider \
+      --open-id-connect-provider-arn ${local.oidc_provider_arn} \
+      --query 'ThumbprintList[0]' --output text
+    
+    # 5. Verify OIDC provider URL matches cluster
+    CLUSTER_OIDC=$(aws eks describe-cluster --name ${local.cluster_name} --region ${var.aws_region} \
+      --query 'cluster.identity.oidc.issuer' --output text | sed 's|https://||')
+    echo "Cluster OIDC: $CLUSTER_OIDC"
+    echo "Provider OIDC: ${local.oidc_provider}"
+    if [ "$CLUSTER_OIDC" = "${local.oidc_provider}" ]; then
+      echo "✓ OIDC configuration matches"
+    else
+      echo "✗ OIDC configuration mismatch"
+    fi
+  EOT
+}
+
 output "verify_oidc_detailed" {
   description = "Commands to verify OIDC provider configuration in detail"
   value       = <<-EOT
@@ -337,7 +488,7 @@ output "verify_oidc_detailed" {
     aws iam get-role --role-name ${element(split("/", var.oidc_role_arn), length(split("/", var.oidc_role_arn)) - 1)} --query 'Role.AssumeRolePolicyDocument'
     
     # 8. Test IRSA by checking pod environment
-    kubectl exec -n octopus-workers $(kubectl get pod -n octopus-workers -l app=tentacle -o jsonpath='{.items[0].metadata.name}') -- env | grep AWS
+    kubectl exec -n octopus-workers $$(kubectl get pod -n octopus-workers -l app=tentacle -o jsonpath='{.items[0].metadata.name}') -- env | grep AWS
   EOT
 }
 
@@ -356,7 +507,7 @@ output "verify_irsa_connection" {
     echo "Step 1: Checking EKS OIDC Provider..."
     echo "OIDC Provider ARN: ${local.oidc_provider_arn}"
     aws iam get-open-id-connect-provider --open-id-connect-provider-arn ${local.oidc_provider_arn} 2>/dev/null
-    if [ $? -eq 0 ]; then
+    if [ $$? -eq 0 ]; then
         echo "✓ EKS OIDC Provider exists"
     else
         echo "✗ EKS OIDC Provider not found"
@@ -368,7 +519,7 @@ output "verify_irsa_connection" {
     echo "Step 2: Checking Octopus OIDC Provider..."
     echo "Octopus OIDC Provider ARN: arn:aws:iam::${var.aws_account_id}:oidc-provider/${replace(var.octopus_server_url, "https://", "")}"
     aws iam get-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::${var.aws_account_id}:oidc-provider/${replace(var.octopus_server_url, "https://", "")} 2>/dev/null
-    if [ $? -eq 0 ]; then
+    if [ $$? -eq 0 ]; then
         echo "✓ Octopus OIDC Provider exists in AWS"
     else
         echo "⚠ Octopus OIDC Provider not found in AWS (this is normal - Octopus manages it)"
@@ -377,10 +528,10 @@ output "verify_irsa_connection" {
     
     # Step 3: Verify cluster OIDC issuer matches
     echo "Step 3: Verifying Cluster OIDC Issuer..."
-    CLUSTER_OIDC=$(aws eks describe-cluster --name ${local.cluster_name} --region ${var.aws_region} --query 'cluster.identity.oidc.issuer' --output text)
-    echo "Cluster OIDC Issuer: $CLUSTER_OIDC"
+    CLUSTER_OIDC=$$(aws eks describe-cluster --name ${local.cluster_name} --region ${var.aws_region} --query 'cluster.identity.oidc.issuer' --output text)
+    echo "Cluster OIDC Issuer: $$CLUSTER_OIDC"
     echo "Expected OIDC Issuer: ${local.oidc_issuer_url}"
-    if [ "$CLUSTER_OIDC" = "${local.oidc_issuer_url}" ]; then
+    if [ "$$CLUSTER_OIDC" = "${local.oidc_issuer_url}" ]; then
         echo "✓ OIDC Issuer matches"
     else
         echo "✗ OIDC Issuer mismatch"
@@ -390,10 +541,10 @@ output "verify_irsa_connection" {
     
     # Step 4: Check service account annotation
     echo "Step 4: Checking Service Account Annotation..."
-    SA_ROLE=$(kubectl get sa octopus-worker -n octopus-workers -o jsonpath='{.metadata.annotations.eks\.amazonaws\.com/role-arn}' 2>/dev/null)
-    echo "Service Account Role ARN: $SA_ROLE"
+    SA_ROLE=$$(kubectl get sa octopus-worker -n octopus-workers -o jsonpath='{.metadata.annotations.eks\.amazonaws\.com/role-arn}' 2>/dev/null)
+    echo "Service Account Role ARN: $$SA_ROLE"
     echo "Expected Role ARN: ${local.worker_sa_role_arn}"
-    if [ "$SA_ROLE" = "${local.worker_sa_role_arn}" ]; then
+    if [ "$$SA_ROLE" = "${local.worker_sa_role_arn}" ]; then
         echo "✓ Service Account annotation correct"
     else
         echo "✗ Service Account annotation incorrect or missing"
@@ -402,7 +553,7 @@ output "verify_irsa_connection" {
     
     # Step 5: Verify IAM role trust policy
     echo "Step 5: Checking IAM Role Trust Policy..."
-    ${var.create_worker_sa_role ? "aws iam get-role --role-name ${aws_iam_role.octopus_worker_sa[0].name} --query 'Role.AssumeRolePolicyDocument'" : "echo 'Role not created by Terraform - skipping'"}
+    %{if var.create_worker_sa_role}aws iam get-role --role-name ${aws_iam_role.octopus_worker_sa[0].name} --query 'Role.AssumeRolePolicyDocument'%{else}echo 'Role not created by Terraform - skipping'%{endif}
     echo ""
     
     # Step 6: Check ECS deployment role trust policy
@@ -413,29 +564,29 @@ output "verify_irsa_connection" {
     
     # Step 7: Check if pods can assume the role
     echo "Step 7: Testing Pod AWS Credentials..."
-    POD_NAME=$(kubectl get pod -n octopus-workers -l app=tentacle -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
-    if [ -z "$POD_NAME" ]; then
+    POD_NAME=$$(kubectl get pod -n octopus-workers -l app=tentacle -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+    if [ -z "$$POD_NAME" ]; then
         echo "✗ No worker pods found"
         exit 1
     fi
-    echo "Testing with pod: $POD_NAME"
+    echo "Testing with pod: $$POD_NAME"
     
-    kubectl exec -n octopus-workers $POD_NAME -- aws sts get-caller-identity 2>/dev/null
-    if [ $? -eq 0 ]; then
+    kubectl exec -n octopus-workers $$POD_NAME -- aws sts get-caller-identity 2>/dev/null
+    if [ $$? -eq 0 ]; then
         echo "✓ Pod can assume IAM role"
     else
         echo "✗ Pod cannot assume IAM role"
         echo "Checking AWS environment variables in pod:"
-        kubectl exec -n octopus-workers $POD_NAME -- env | grep AWS
+        kubectl exec -n octopus-workers $$POD_NAME -- env | grep AWS
     fi
     echo ""
     
     # Step 8: Verify the assumed role details
     echo "Step 8: Verifying Environment Variables..."
     echo "AWS_ROLE_ARN:"
-    kubectl exec -n octopus-workers $POD_NAME -- sh -c 'echo $AWS_ROLE_ARN' 2>/dev/null
+    kubectl exec -n octopus-workers $$POD_NAME -- sh -c 'echo $$AWS_ROLE_ARN' 2>/dev/null
     echo "AWS_WEB_IDENTITY_TOKEN_FILE:"
-    kubectl exec -n octopus-workers $POD_NAME -- sh -c 'echo $AWS_WEB_IDENTITY_TOKEN_FILE' 2>/dev/null
+    kubectl exec -n octopus-workers $$POD_NAME -- sh -c 'echo $$AWS_WEB_IDENTITY_TOKEN_FILE' 2>/dev/null
     echo ""
     
     echo "=========================================="
@@ -514,6 +665,8 @@ output "summary" {
     - ARN: ${local.oidc_provider_arn}
     - Provider: ${local.oidc_provider}
     - Issuer: ${local.oidc_issuer_url}
+    - Thumbprint: ${local.oidc_thumbprint}
+    - Status: ${var.create_eks_cluster ? "✓ Created by EKS module" : "Using existing"}
     
     Octopus OIDC Provider:
     - URL: ${replace(var.octopus_server_url, "https://", "")}
@@ -531,11 +684,13 @@ output "summary" {
     - Target ECS Role: ${var.oidc_role_arn}
     
     Storage Configuration:
-    ${var.install_nfs_csi_driver ? "- NFS CSI Driver: Installed ✓" : "- NFS CSI Driver: Not installed"}
-    ${var.create_efs && var.install_nfs_csi_driver ? "- EFS: ${aws_efs_file_system.octopus_workers[0].id}\n  DNS: ${aws_efs_file_system.octopus_workers[0].dns_name}" : var.nfs_server != "" ? "- Using NFS Server: ${var.nfs_server}" : ""}
-    ${local.create_storage_class ? "- StorageClass: ${var.nfs_storage_class_name}${var.nfs_storage_class_is_default ? " (default)" : ""}" : ""}
+    %{if var.install_nfs_csi_driver}- NFS CSI Driver: Installed%{else}- NFS CSI Driver: Not installed%{endif}
+    %{if var.create_efs && var.install_nfs_csi_driver}- EFS: ${aws_efs_file_system.octopus_workers[0].id}
+      DNS: ${aws_efs_file_system.octopus_workers[0].dns_name}%{endif}
+    %{if !var.create_efs && var.nfs_server != ""}- Using NFS Server: ${var.nfs_server}%{endif}
+    %{if local.create_storage_class}- StorageClass: ${var.nfs_storage_class_name}%{if var.nfs_storage_class_is_default} (default)%{endif}%{endif}
     
-    ⚠️  CRITICAL: Trust Policy Configuration
+    CRITICAL: Trust Policy Configuration
     ==========================================
     Your ECS deployment role (${var.oidc_role_arn}) MUST have BOTH 
     OIDC providers in its trust relationship for workers to function:
@@ -555,12 +710,15 @@ output "summary" {
     
     Next Steps:
     ==========================================
-    1. ⚠️  UPDATE ECS DEPLOYMENT ROLE TRUST POLICY (REQUIRED):
+    1. UPDATE ECS DEPLOYMENT ROLE TRUST POLICY (REQUIRED):
        The role ${var.oidc_role_arn} needs both OIDC providers.
        Get the complete policy:
          terraform output -raw complete_trust_policy_example
     
-    2. Configure kubectl:
+    2. Verify OIDC provider configuration:
+       terraform output -raw verify_oidc_provider | bash
+    
+    3. Configure kubectl:
        export KUBECONFIG=${abspath(local_file.kubeconfig.filename)}
        
        Or use AWS authentication:
@@ -569,26 +727,32 @@ output "summary" {
        Or use AWS CLI:
        aws eks update-kubeconfig --name ${local.cluster_name} --region ${var.aws_region}
     
-    3. Verify workers are running:
+    4. Verify workers are running:
        kubectl get pods -n octopus-workers
+    %{if var.install_nfs_csi_driver}
     
-    ${var.install_nfs_csi_driver ? "4. Check NFS CSI driver:\n       kubectl get pods -n kube-system -l app=csi-nfs-controller" : ""}
+    5. Check NFS CSI driver:
+       kubectl get pods -n kube-system -l app=csi-nfs-controller%{endif}
+    %{if local.create_storage_class}
     
-    ${local.create_storage_class ? "5. Verify StorageClass:\n       kubectl get storageclass ${var.nfs_storage_class_name}" : ""}
+    6. Verify StorageClass:
+       kubectl get storageclass ${var.nfs_storage_class_name}%{endif}
+    %{if var.create_efs && var.install_nfs_csi_driver}
     
-    ${var.create_efs && var.install_nfs_csi_driver ? "6. Check EFS file system:\n       aws efs describe-file-systems --file-system-id ${aws_efs_file_system.octopus_workers[0].id}" : ""}
+    7. Check EFS file system:
+       aws efs describe-file-systems --file-system-id ${aws_efs_file_system.octopus_workers[0].id}%{endif}
     
-    7. View auto-provisioned nodes:
+    8. View auto-provisioned nodes:
        kubectl get nodes
     
-    8. Verify OIDC providers:
+    9. Verify OIDC providers:
        aws iam list-open-id-connect-providers
     
-    9. Run full IRSA verification:
-       terraform output -raw verify_irsa_connection | bash
+    10. Run full IRSA verification:
+        terraform output -raw verify_irsa_connection | bash
     
-    10. Verify in Octopus UI:
-        Infrastructure → Workers
+    11. Verify in Octopus UI:
+        Infrastructure -> Workers
     
     For Main ECS Deployment:
     ==========================================
@@ -603,7 +767,10 @@ output "summary" {
       EKS OIDC Provider: ${local.oidc_provider}
       
     Example trust policy condition:
-      "${local.oidc_provider}:sub" = "system:serviceaccount:NAMESPACE:SA_NAME"
-      "${local.oidc_provider}:aud" = "sts.amazonaws.com"
+      "$${local.oidc_provider}:sub" = "system:serviceaccount:NAMESPACE:SA_NAME"
+      "$${local.oidc_provider}:aud" = "sts.amazonaws.com"
+    
+    View trust policy templates:
+      terraform output oidc_trust_policy_templates
   EOT
 }

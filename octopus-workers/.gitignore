@@ -33,8 +33,7 @@ terraform.rc
 .terraform.lock.hcl
 
 # Ignore kubeconfig files that may be generated
-kubeconfig
-kubeconfig-*
+kubeconfig-o*
 *.kubeconfig
 config-*
 .kube/
