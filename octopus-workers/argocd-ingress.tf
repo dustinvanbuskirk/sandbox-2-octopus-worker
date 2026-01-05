@@ -274,7 +274,7 @@ resource "kubernetes_ingress_v1" "argocd" {
 
   depends_on = [
     helm_release.aws_load_balancer_controller,
-    aws_acm_certificate_validation.argocd,
+    aws_acm_certificate_validation.cluster_wildcard,
     aws_iam_role_policy_attachment.aws_load_balancer_controller,
     time_sleep.wait_for_iam_propagation,
     # Wait for External DNS if it's being installed

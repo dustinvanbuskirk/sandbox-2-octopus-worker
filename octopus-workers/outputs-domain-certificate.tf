@@ -315,17 +315,17 @@ output "ingress_configuration_reference" {
 
 output "ingress_template_file" {
   description = "Path to Kubernetes ingress template file"
-  value       = var.create_ingress_templates ? local_file.ingress_template.filename : ""
+  value       = var.create_ingress_templates ? local_file.ingress_template[0].filename : ""
 }
 
 output "helm_values_template_file" {
   description = "Path to Helm shared values template file"
-  value       = var.create_ingress_templates ? local_file.helm_shared_values.filename : ""
+  value       = var.create_ingress_templates ? local_file.helm_shared_values[0].filename : ""
 }
 
 output "cluster_config_file" {
   description = "Path to cluster domain configuration file"
-  value       = var.create_ingress_templates ? local_file.cluster_domain_config.filename : ""
+  value       = var.create_ingress_templates ? local_file.cluster_domain_config[0].filename : ""
 }
 
 # ============================================================================
