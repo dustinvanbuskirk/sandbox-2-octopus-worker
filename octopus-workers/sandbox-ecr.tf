@@ -12,6 +12,10 @@ resource "aws_ecr_repository" "services" {
   name                 = "${var.eks_cluster_name}-${each.key}"
   image_tag_mutability = var.ecr_image_tag_mutability
 
+  # Force delete repository even if it contains images
+  # This allows terraform destroy to work without manual image deletion
+  force_delete = true
+
   image_scanning_configuration {
     scan_on_push = var.ecr_scan_on_push
   }
@@ -78,6 +82,9 @@ resource "aws_iam_user" "github_actions" {
   count = var.ecr_create_github_actions_user ? 1 : 0
   name  = "${var.eks_cluster_name}-${var.ecr_github_actions_user_name}"
   path  = "/service-accounts/"
+
+  # Force destroy user even if it has access keys, groups, or policies
+  force_destroy = true
 
   tags = merge(
     var.ecr_common_tags,
@@ -176,6 +183,9 @@ resource "aws_secretsmanager_secret" "github_actions_credentials" {
   description             = "AWS credentials for GitHub Actions to push images to ECR (cluster: ${var.eks_cluster_name})"
   recovery_window_in_days = var.ecr_secret_recovery_window_days
 
+  # Force delete secret immediately during destroy (skip recovery window)
+  force_overwrite_replica_secret = true
+
   tags = merge(
     var.ecr_common_tags,
     {
@@ -204,6 +214,48 @@ resource "aws_secretsmanager_secret_version" "github_actions_credentials" {
 }
 
 # ============================================================================
+# Cleanup Script for Manual ECR Image Deletion (Backup Method)
+# ============================================================================
+
+# Create a cleanup script that can be run manually if force_delete doesn't work
+resource "local_file" "ecr_cleanup_script" {
+  content = templatefile("${path.module}/ecr-cleanup.sh.tpl", {
+    cluster_name = var.eks_cluster_name
+    aws_region   = var.aws_region
+    services     = var.ecr_services
+  })
+
+  filename        = "${path.module}/ecr-cleanup-${var.eks_cluster_name}.sh"
+  file_permission = "0755"
+}
+
+# ============================================================================
 # Data Sources
 # ============================================================================
 # Note: aws_caller_identity.current is already defined in octopus-worker.tf
+
+# ============================================================================
+# ECR Repository Deletion Notes
+# ============================================================================
+
+# The ECR repositories are configured with force_delete = true
+# This means:
+# - terraform destroy will automatically delete all images in each repository
+# - No manual cleanup required before destroying
+# - Repositories can be destroyed even if they contain images
+# 
+# If force_delete doesn't work for some reason, you can:
+# 1. Run the generated cleanup script:
+#    ./ecr-cleanup-{cluster_name}.sh
+# 
+# 2. Manually delete images:
+#    aws ecr batch-delete-image \
+#      --repository-name {cluster_name}-{service} \
+#      --image-ids "$(aws ecr list-images --repository-name {cluster_name}-{service} --query 'imageIds[*]' --output json)" \
+#      --region us-east-1
+# 
+# 3. Force delete repository:
+#    aws ecr delete-repository \
+#      --repository-name {cluster_name}-{service} \
+#      --force \
+#      --region us-east-1

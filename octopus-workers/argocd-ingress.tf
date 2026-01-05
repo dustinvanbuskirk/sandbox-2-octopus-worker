@@ -1,92 +1,19 @@
-# ArgoCD ALB Ingress with Route53 and ACM
-# Optional ingress configuration for external ArgoCD access
-
-# ============================================================================
-# Data Sources
-# ============================================================================
-
-# Get Route53 hosted zone
-data "aws_route53_zone" "argocd" {
-  count = var.install_argocd && var.argocd_create_ingress ? 1 : 0
-  
-  name         = var.argocd_route53_zone_name
-  private_zone = false
-}
-
-# ============================================================================
-# ACM Certificate
-# ============================================================================
-
-resource "aws_acm_certificate" "argocd" {
-  count = var.install_argocd && var.argocd_create_ingress && var.argocd_create_certificate ? 1 : 0
-
-  domain_name       = local.argocd_fqdn
-  validation_method = "DNS"
-
-  subject_alternative_names = var.argocd_certificate_san_domains
-
-  tags = merge(
-    local.common_tags,
-    {
-      Name = "${local.argocd_fqdn}-certificate"
-    }
-  )
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-# DNS validation records for ACM certificate
-resource "aws_route53_record" "argocd_cert_validation" {
-  for_each = var.install_argocd && var.argocd_create_ingress && var.argocd_create_certificate ? {
-    for dvo in aws_acm_certificate.argocd[0].domain_validation_options : dvo.domain_name => {
-      name   = dvo.resource_record_name
-      record = dvo.resource_record_value
-      type   = dvo.resource_record_type
-    }
-  } : {}
-
-  allow_overwrite = true
-  name            = each.value.name
-  records         = [each.value.record]
-  ttl             = 60
-  type            = each.value.type
-  zone_id         = data.aws_route53_zone.argocd[0].zone_id
-}
-
-# Wait for certificate validation
-resource "aws_acm_certificate_validation" "argocd" {
-  count = var.install_argocd && var.argocd_create_ingress && var.argocd_create_certificate ? 1 : 0
-
-  certificate_arn         = aws_acm_certificate.argocd[0].arn
-  validation_record_fqdns = [for record in aws_route53_record.argocd_cert_validation : record.fqdn]
-
-  timeouts {
-    create = "10m"
-  }
-}
+# ArgoCD Ingress with Shared ALB and External DNS
+# Uses centralized domain and certificate configuration from domain-certificate.tf
 
 # ============================================================================
 # Local Variables
 # ============================================================================
 
 locals {
-  # Construct FQDN for ArgoCD
+  # ArgoCD FQDN - uses cluster domain configuration
   argocd_fqdn = var.install_argocd && var.argocd_create_ingress ? (
     var.argocd_ingress_subdomain != "" ? 
-    "${var.argocd_ingress_subdomain}.${var.argocd_route53_zone_name}" : 
-    var.argocd_route53_zone_name
+    "${var.argocd_ingress_subdomain}.${local.cluster_fqdn}" : 
+    "argocd.${local.cluster_fqdn}"
   ) : ""
 
-  # Determine certificate ARN to use
-  argocd_certificate_arn = var.install_argocd && var.argocd_create_ingress ? (
-    var.argocd_create_certificate ? 
-    aws_acm_certificate.argocd[0].arn : 
-    var.argocd_existing_certificate_arn
-  ) : ""
-
-  # ArgoCD URL for gateway (use ingress URL if ingress is enabled, otherwise use domain from variables)
+  # ArgoCD URL for gateway
   argocd_url_for_gateway = var.install_argocd ? (
     var.argocd_create_ingress ? "https://${local.argocd_fqdn}" : "https://${var.argocd_domain}"
   ) : ""
@@ -110,10 +37,7 @@ locals {
 # AWS Load Balancer Controller (Required for ALB Ingress)
 # ============================================================================
 
-# Note: AWS Load Balancer Controller must be installed in the cluster
-# This is typically done via Helm or as an EKS add-on
-
-# Check if AWS Load Balancer Controller should be installed
+# Install AWS Load Balancer Controller via Helm
 resource "helm_release" "aws_load_balancer_controller" {
   count = var.install_argocd && var.argocd_create_ingress && var.argocd_install_alb_controller ? 1 : 0
 
@@ -181,34 +105,6 @@ resource "time_sleep" "wait_for_iam_propagation" {
   create_duration = "30s"
 }
 
-# Verify the IAM role has the required permissions
-resource "null_resource" "verify_alb_controller_permissions" {
-  count = var.install_argocd && var.argocd_create_ingress && var.argocd_install_alb_controller && var.argocd_create_alb_controller_role ? 1 : 0
-
-  triggers = {
-    role_name  = aws_iam_role.aws_load_balancer_controller[0].name
-    policy_arn = local.alb_controller_policy_arn
-  }
-
-  provisioner "local-exec" {
-    command = <<-EOT
-      echo "Verifying ALB Controller IAM permissions..."
-      echo "Role: ${self.triggers.role_name}"
-      echo "Policy: ${self.triggers.policy_arn}"
-      
-      # List attached policies
-      aws iam list-attached-role-policies --role-name ${self.triggers.role_name}
-      
-      echo "IAM permissions verified"
-    EOT
-  }
-
-  depends_on = [
-    aws_iam_role_policy_attachment.aws_load_balancer_controller,
-    time_sleep.wait_for_iam_propagation
-  ]
-}
-
 # IAM Role for AWS Load Balancer Controller
 resource "aws_iam_role" "aws_load_balancer_controller" {
   count = var.install_argocd && var.argocd_create_ingress && var.argocd_install_alb_controller && var.argocd_create_alb_controller_role ? 1 : 0
@@ -269,7 +165,7 @@ locals {
   ) : ""
 }
 
-# Attach AWS managed policy for Load Balancer Controller
+# Attach policy to Load Balancer Controller role
 resource "aws_iam_role_policy_attachment" "aws_load_balancer_controller" {
   count = var.install_argocd && var.argocd_create_ingress && var.argocd_install_alb_controller && var.argocd_create_alb_controller_role ? 1 : 0
 
@@ -278,7 +174,7 @@ resource "aws_iam_role_policy_attachment" "aws_load_balancer_controller" {
 }
 
 # ============================================================================
-# ArgoCD Ingress Resource
+# ArgoCD Ingress Resource - Using Shared ALB and External DNS
 # ============================================================================
 
 resource "kubernetes_ingress_v1" "argocd" {
@@ -290,19 +186,48 @@ resource "kubernetes_ingress_v1" "argocd" {
 
     annotations = merge(
       {
-        "alb.ingress.kubernetes.io/scheme"           = var.argocd_ingress_scheme
+        # ============================================
+        # Shared ALB Configuration
+        # ============================================
+        "alb.ingress.kubernetes.io/group.name"  = local.shared_alb_group_name
+        "alb.ingress.kubernetes.io/group.order" = local.argocd_alb_group_order
+        
+        # ALB Settings
+        "alb.ingress.kubernetes.io/scheme"           = var.shared_alb_scheme
         "alb.ingress.kubernetes.io/target-type"      = "ip"
         "alb.ingress.kubernetes.io/backend-protocol" = "HTTP"
-        "alb.ingress.kubernetes.io/certificate-arn"  = local.argocd_certificate_arn
-        "alb.ingress.kubernetes.io/listen-ports"     = "[{\"HTTPS\":443}]"
-        "alb.ingress.kubernetes.io/ssl-redirect"     = "443"
-        "alb.ingress.kubernetes.io/healthcheck-path" = "/healthz"
+        
+        # Certificate and SSL
+        "alb.ingress.kubernetes.io/certificate-arn" = local.shared_alb_cert_arn
+        "alb.ingress.kubernetes.io/listen-ports"    = "[{\"HTTPS\":443}, {\"HTTP\":80}]"
+        "alb.ingress.kubernetes.io/ssl-redirect"    = "443"
+        
+        # Health Check
+        "alb.ingress.kubernetes.io/healthcheck-path"     = "/healthz"
         "alb.ingress.kubernetes.io/healthcheck-protocol" = "HTTP"
-        "alb.ingress.kubernetes.io/healthcheck-port" = "traffic-port"
-        "alb.ingress.kubernetes.io/success-codes"    = "200"
-        # Explicitly specify subnets to avoid conflict with other cluster tags
-        "alb.ingress.kubernetes.io/subnets"          = join(",", var.subnet_ids)
+        "alb.ingress.kubernetes.io/healthcheck-port"     = "traffic-port"
+        "alb.ingress.kubernetes.io/success-codes"        = "200"
+        
+        # Subnets
+        "alb.ingress.kubernetes.io/subnets" = join(",", var.subnet_ids)
+        
+        # ============================================
+        # External DNS Configuration (if enabled)
+        # ============================================
       },
+      # Add External DNS annotation if External DNS is enabled
+      var.install_external_dns ? {
+        "external-dns.alpha.kubernetes.io/hostname" = local.argocd_fqdn
+      } : {},
+      # Add custom ALB name if specified (only on first ingress in group)
+      var.shared_alb_load_balancer_name != "" && local.argocd_alb_group_order == "5" ? {
+        "alb.ingress.kubernetes.io/load-balancer-name" = var.shared_alb_load_balancer_name
+      } : {},
+      # Add ALB tags if specified (only on first ingress in group)
+      var.shared_alb_tags != "" && local.argocd_alb_group_order == "5" ? {
+        "alb.ingress.kubernetes.io/tags" = var.shared_alb_tags
+      } : {},
+      # Additional custom annotations
       var.argocd_ingress_annotations
     )
 
@@ -336,6 +261,7 @@ resource "kubernetes_ingress_v1" "argocd" {
       }
     }
 
+    # TLS configuration (managed by ALB)
     tls {
       hosts = [local.argocd_fqdn]
     }
@@ -346,68 +272,21 @@ resource "kubernetes_ingress_v1" "argocd" {
     delete = "10m"
   }
 
-  # Create ingress before Helm chart, destroy after Helm chart
-  # This only depends on ALB controller and certificate, NOT on ArgoCD Helm release
   depends_on = [
     helm_release.aws_load_balancer_controller,
     aws_acm_certificate_validation.argocd,
     aws_iam_role_policy_attachment.aws_load_balancer_controller,
-    time_sleep.wait_for_iam_propagation
+    time_sleep.wait_for_iam_propagation,
+    # Wait for External DNS if it's being installed
+    helm_release.external_dns
   ]
 }
 
 # ============================================================================
-# Route53 DNS Record for ArgoCD
+# ArgoCD Server Configuration for Ingress
 # ============================================================================
 
-# Wait for ALB to be provisioned - ALB controller can take 2-3 minutes
-resource "time_sleep" "wait_for_alb" {
-  count = var.install_argocd && var.argocd_create_ingress ? 1 : 0
-
-  depends_on = [kubernetes_ingress_v1.argocd]
-
-  create_duration = "300s"  # Increased to 5 minutes for ALB provisioning
-}
-
-# Get ALB hostname from ingress status with retry logic
-data "kubernetes_ingress_v1" "argocd" {
-  count = var.install_argocd && var.argocd_create_ingress ? 1 : 0
-
-  metadata {
-    name      = kubernetes_ingress_v1.argocd[0].metadata[0].name
-    namespace = kubernetes_ingress_v1.argocd[0].metadata[0].namespace
-  }
-
-  depends_on = [
-    time_sleep.wait_for_alb
-  ]
-}
-
-# Create Route53 record pointing to ALB
-resource "aws_route53_record" "argocd" {
-  count = var.install_argocd && var.argocd_create_ingress && var.argocd_create_route53_record ? 1 : 0
-
-  zone_id = data.aws_route53_zone.argocd[0].zone_id
-  name    = local.argocd_fqdn
-  type    = "A"
-
-  alias {
-    name                   = data.kubernetes_ingress_v1.argocd[0].status[0].load_balancer[0].ingress[0].hostname
-    zone_id                = var.argocd_alb_hosted_zone_id
-    evaluate_target_health = true
-  }
-
-  depends_on = [
-    data.kubernetes_ingress_v1.argocd,
-    time_sleep.wait_for_alb
-  ]
-}
-
-# ============================================================================
-# Update ArgoCD Server Configuration for Ingress
-# ============================================================================
-
-# Update ArgoCD ConfigMap to set the correct URL
+# Update ArgoCD ConfigMap to work with ALB ingress
 resource "null_resource" "update_argocd_config" {
   count = var.install_argocd && var.argocd_create_ingress ? 1 : 0
 
@@ -417,17 +296,49 @@ resource "null_resource" "update_argocd_config" {
 
   provisioner "local-exec" {
     command = <<-EOT
+      # Configure ArgoCD to run in insecure mode (ALB terminates TLS)
       kubectl patch configmap argocd-cmd-params-cm -n ${var.argocd_namespace} \
         --type merge \
         -p '{"data":{"server.insecure":"true"}}'
       
+      # Restart ArgoCD server to apply changes
       kubectl rollout restart deployment argocd-server -n ${var.argocd_namespace}
+      
+      # Wait for rollout to complete
+      kubectl rollout status deployment argocd-server -n ${var.argocd_namespace} --timeout=300s
     EOT
   }
 
   depends_on = [
     helm_release.argocd,
-    kubernetes_ingress_v1.argocd,
-    aws_route53_record.argocd
+    kubernetes_ingress_v1.argocd
   ]
 }
+
+# ============================================================================
+# Note: Route53 Records Managed by External DNS
+# ============================================================================
+
+# When External DNS is enabled, it will automatically create Route53 records
+# based on the external-dns.alpha.kubernetes.io/hostname annotation
+# 
+# DNS Record Management:
+# - If install_external_dns = true:
+#     External DNS creates/updates/deletes A record for ArgoCD automatically
+# - If install_external_dns = false:
+#     You must manually create Route53 record pointing to ALB
+# 
+# External DNS will:
+# 1. Detect the ingress with external-dns annotation
+# 2. Wait for ALB to be provisioned (shared ALB may already exist)
+# 3. Create A record: argocd.example.com -> ALB hostname (ALIAS)
+# 4. Create TXT record for ownership tracking
+# 5. Update record if ALB changes
+# 6. Delete record if ingress is removed (if policy = "sync")
+# 
+# To view External DNS logs:
+#   kubectl logs -n external-dns -l app.kubernetes.io/name=external-dns --follow
+# 
+# To manually create Route53 record (if External DNS not used):
+#   1. Get ALB hostname from ingress status
+#   2. Create A record (ALIAS) in Route53 pointing to ALB
