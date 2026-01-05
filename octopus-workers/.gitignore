@@ -41,6 +41,7 @@ kubeconfig.tpl.rendered
 kubeconfig-aws.tpl.rendered
 
 # Ignore sensitive output files
+argocd-gateway-token-*
 outputs.txt
 secrets.txt
 *-secrets.txt
