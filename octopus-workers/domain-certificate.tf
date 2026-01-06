@@ -94,15 +94,10 @@ resource "aws_acm_certificate" "cluster_wildcard" {
   subject_alternative_names = local.cert_san_domains
   validation_method         = "DNS"
 
-  tags = merge(
-    local.common_tags,
-    {
-      Name        = "${local.cluster_fqdn}-wildcard"
-      Domain      = local.wildcard_domain
-      ClusterName = local.cluster_name
-      Scope       = "Cluster-wide"
-    }
-  )
+  # Absolute minimal tags - only what ACM requires
+  tags = {
+    Name = "${local.cluster_fqdn}-wildcard"
+  }
 
   lifecycle {
     create_before_destroy = true
