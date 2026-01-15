@@ -74,7 +74,8 @@ resource "aws_iam_policy" "external_dns_route53" {
         Action = [
           "route53:ChangeResourceRecordSets"
         ]
-        Resource = var.external_dns_zone_id_filters != [] ? [
+        # Fix: Ensure Resource is always a valid list
+        Resource = length(var.external_dns_zone_id_filters) > 0 ? [
           for zone_id in var.external_dns_zone_id_filters :
           "arn:aws:route53:::hostedzone/${zone_id}"
         ] : ["arn:aws:route53:::hostedzone/*"]
