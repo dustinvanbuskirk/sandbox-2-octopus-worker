@@ -1,7 +1,23 @@
 #!/bin/bash
+# cleanup.sh
+# Helper script to import existing IAM resources into Terraform state.
+#
+# Usage: Run this from the octopus-workers directory when IAM resources
+# already exist in AWS and need to be brought under Terraform management.
+#
+# The USER_NAME and POLICY_NAME values below follow the naming convention
+# set by sandbox-ecr.tf:
+#   User:   {eks_cluster_name}-{ecr_github_actions_user_name}
+#   Policy: {eks_cluster_name}-{ecr_github_actions_user_name}-ECRAccess
+#
+# Update USER_NAME to match the value of eks_cluster_name in your
+# terraform.tfvars (default: octopus-workers). See terraform.tfvars.example
+# for the relevant variables:
+#   eks_cluster_name             = "octopus-workers"
+#   ecr_github_actions_user_name = "github-actions-sandbox"
 
-USER_NAME="dvb-pov-sandbox-1-github-actions-sandbox"
-POLICY_NAME="dvb-pov-sandbox-1-github-actions-sandbox-ECRAccess"
+USER_NAME="octopus-workers-github-actions-sandbox"
+POLICY_NAME="octopus-workers-github-actions-sandbox-ECRAccess"
 AWS_REGION="us-east-1"
 
 echo "=== Importing IAM User ==="

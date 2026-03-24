@@ -1,17 +1,22 @@
 # Octopus Deploy EKS Auto Mode Workers
 
-This Terraform configuration deploys Octopus Deploy workers on AWS EKS Auto Mode with optional NFS storage support and ArgoCD integration.
+This Terraform configuration deploys Octopus Deploy workers on AWS EKS Auto Mode with optional shared NFS storage, ArgoCD integration, ECR repositories, External DNS, Argo Rollouts, and a Kubernetes deployment target agent.
 
 ## Features
 
-- ✅ **EKS Auto Mode**: Fully managed, serverless Kubernetes cluster
-- ✅ **Octopus Workers**: Kubernetes-based workers with OIDC authentication
-- ✅ **NFS Storage**: Optional shared persistent storage using AWS EFS or existing NFS
-- ✅ **IRSA Support**: IAM Roles for Service Accounts for secure AWS access
-- ✅ **ArgoCD Integration**: Optional GitOps deployment tool installation
-- ✅ **Octopus ArgoCD Gateway**: Bridge service for Octopus-ArgoCD integration
-- ✅ **Flexible Configuration**: Use existing or create new clusters, storage, and worker pools
-- ✅ **Production Ready**: High availability, monitoring, and security best practices
+- ✅ **EKS Auto Mode** - Fully managed, serverless Kubernetes cluster
+- ✅ **Octopus Workers** - Kubernetes-based workers with OIDC authentication
+- ✅ **NFS Storage** - Optional shared persistent storage using AWS EFS or existing NFS
+- ✅ **IRSA Support** - IAM Roles for Service Accounts for secure AWS access
+- ✅ **Domain & Certificate Management** - Centralized wildcard ACM certificate and shared ALB for all cluster ingresses
+- ✅ **ArgoCD Integration** - Optional GitOps deployment tool with ALB ingress
+- ✅ **Octopus ArgoCD Gateway** - Bridge service for Octopus–ArgoCD integration
+- ✅ **External DNS** - Automatic Route53 DNS record management
+- ✅ **ECR Repositories** - Per-service container image repositories with lifecycle policies
+- ✅ **Argo Rollouts** - Optional progressive delivery (canary, blue-green)
+- ✅ **Octopus Agent** - Optional Kubernetes deployment target with cluster monitoring
+- ✅ **Flexible Configuration** - Use existing or create new clusters, storage, and worker pools
+- ✅ **Production Ready** - High availability, monitoring, and security best practices
 
 ## Table of Contents
 
@@ -19,49 +24,52 @@ This Terraform configuration deploys Octopus Deploy workers on AWS EKS Auto Mode
 - [Prerequisites](#prerequisites)
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
+- [Domain & Certificate Management](#domain--certificate-management)
 - [ArgoCD Integration](#argocd-integration)
+- [Octopus ArgoCD Gateway](#octopus-argocd-gateway)
+- [External DNS](#external-dns)
+- [ECR Repositories](#ecr-repositories)
+- [Argo Rollouts](#argo-rollouts)
+- [Octopus Agent](#octopus-agent)
 - [Outputs](#outputs)
 - [Verification](#verification)
 - [Troubleshooting](#troubleshooting)
+- [File Structure](#file-structure)
+- [Clean Up](#clean-up)
 
 ## Architecture
 
 ```
-┌────────────────────────────────────────────────────────┐
-│                        AWS Cloud                       │
-│                                                        │
-│  ┌──────────────────────────────────────────────────┐  │
-│  │              EKS Auto Mode Cluster               │  │
-│  │                                                  │  │
-│  │  ┌──────────────────┐      ┌──────────────────┐  │  │
-│  │  │  Octopus Workers │      │     ArgoCD       │  │  │
-│  │  │   (Optional HA)  │      │   (Optional)     │  │  │
-│  │  │                  │      │                  │  │  │
-│  │  │  - OIDC Auth     │      │  - GitOps        │  │  │
-│  │  │  - IRSA          │      │  - ECR Access    │  │  │
-│  │  │  - NFS Storage   │      │  - HA Support    │  │  │
-│  │  └──────────────────┘      └──────────────────┘  │  │
-│  │                                                  │  │
-│  │  ┌──────────────────────────────────────────┐    │  │
-│  │  │         NFS CSI Driver                   │    │  │
-│  │  │    (Optional - for shared storage)       │    │  │
-│  │  └──────────────────────────────────────────┘    │  │
-│  └──────────────────────────────────────────────────┘  │
-│                                                        │
-│  ┌──────────────────────────────────────────────────┐  │
-│  │         AWS EFS (Optional NFS Server)            │  │
-│  │  - Multi-AZ                                      │  │
-│  │  - Elastic Throughput                            │  │
-│  │  - Lifecycle Management                          │  │
-│  └──────────────────────────────────────────────────┘  │
-│                                                        │
-│  ┌──────────────────────────────────────────────────┐  │
-│  │         IAM OIDC Providers                       │  │
-│  │  - EKS OIDC (for IRSA)                           │  │
-│  │  - Octopus OIDC (for deployments)                │  │
-│  └──────────────────────────────────────────────────┘  │
-│                                                        │
-└────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────┐
+│                           AWS Cloud                            │
+│                                                                │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │                EKS Auto Mode Cluster                     │  │
+│  │                                                          │  │
+│  │  ┌─────────────┐  ┌──────────┐  ┌──────────────────┐     │  │
+│  │  │   Octopus   │  │  ArgoCD  │  │  Octopus Agent   │     │  │
+│  │  │   Workers   │  │ (GitOps) │  │  (Deploy Target) │     │  │
+│  │  └─────────────┘  └──────────┘  └──────────────────┘     │  │
+│  │                                                          │  │
+│  │  ┌─────────────┐  ┌──────────┐  ┌──────────────────┐     │  │
+│  │  │   ArgoCD    │  │  Argo    │  │   External DNS   │     │  │
+│  │  │   Gateway   │  │ Rollouts │  │  (Route53 mgmt)  │     │  │
+│  │  └─────────────┘  └──────────┘  └──────────────────┘     │  │
+│  │                                                          │  │
+│  │  ┌──────────────────────────────────────────────────┐    │  │
+│  │  │   NFS CSI Driver + Shared ALB (all ingresses)    │    │  │
+│  │  └──────────────────────────────────────────────────┘    │  │
+│  └──────────────────────────────────────────────────────────┘  │
+│                                                                │
+│  ┌─────────────────┐  ┌────────────────┐  ┌─────────────────┐  │
+│  │   AWS EFS       │  │  ECR Repos     │  │    Route53      │  │
+│  │  (NFS Storage)  │  │ (per service). │  │  (DNS + Cert)   │  │
+│  └─────────────────┘  └────────────────┘  └─────────────────┘  │
+│                                                                │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │         IAM OIDC Providers (EKS + Octopus)               │  │
+│  └──────────────────────────────────────────────────────────┘  │
+└────────────────────────────────────────────────────────────────┘
                            │
                            │ Polling Connection
                            ▼
@@ -78,6 +86,7 @@ This Terraform configuration deploys Octopus Deploy workers on AWS EKS Auto Mode
 - **Terraform** >= 1.0
 - **AWS CLI** >= 2.x
 - **kubectl** >= 1.29
+- **helm** installed
 - **Octopus Deploy** instance (Cloud or self-hosted)
 
 ### AWS Requirements
@@ -85,22 +94,22 @@ This Terraform configuration deploys Octopus Deploy workers on AWS EKS Auto Mode
 - AWS Account with appropriate permissions
 - VPC with at least 2 subnets in different AZs
 - AWS credentials configured (`aws configure`)
+- Subnets tagged for ALB auto-discovery:
+  - Internet-facing: `kubernetes.io/role/elb=1`
+  - Internal: `kubernetes.io/role/internal-elb=1`
 
 ### Octopus Deploy Requirements
 
 - Octopus Deploy API key
 - Space configured in Octopus
-- OIDC account configured (if using OIDC authentication)
+- Existing ECS deployment role (trust policy will need both OIDC providers)
 
 ## Quick Start
 
 ### 1. Clone and Configure
 
 ```bash
-# Copy example variables
 cp terraform.tfvars.example terraform.tfvars
-
-# Edit with your values
 vim terraform.tfvars
 ```
 
@@ -111,452 +120,550 @@ vim terraform.tfvars
 aws_region     = "us-east-1"
 aws_account_id = "123456789012"
 
-# VPC Configuration
-vpc_id = "vpc-xxxxx"
+vpc_id     = "vpc-xxxxx"
 subnet_ids = ["subnet-xxxxx", "subnet-yyyyy", "subnet-zzzzz"]
 
-# Octopus Configuration
 octopus_server_url  = "https://your-instance.octopus.app"
 octopus_polling_url = "https://polling.your-instance.octopus.app"
 octopus_api_key     = "API-XXXXXXXXXXXXXXXX"
 octopus_space_name  = "Default"
 
-# IAM Role for ECS deployments
 oidc_role_arn = "arn:aws:iam::123456789012:role/ecsCodeDeployRole"
 ```
 
 ### 3. Deploy
 
 ```bash
-# Initialize Terraform
 terraform init
-
-# Review plan
 terraform plan
-
-# Apply configuration
 terraform apply
 ```
 
-### 4. Verify Deployment
+### 4. Update ECS Deployment Role Trust Policy (Required)
 
 ```bash
-# Configure kubectl
-aws eks update-kubeconfig --name octopus-workers --region us-east-1
+terraform output -raw complete_trust_policy_example | jq .
+# Apply this output to your ECS deployment role in AWS IAM
+```
 
-# Check workers
+### 5. Verify
+
+```bash
+export KUBECONFIG=$(terraform output -raw kubeconfig_path)
 kubectl get pods -n octopus-workers
-
-# Check nodes (Auto Mode)
-kubectl get nodes
 ```
 
 ## Configuration
 
-### Basic Configuration Options
+### EKS Cluster
 
-#### Create New EKS Cluster
 ```hcl
+# Create new cluster (default)
 create_eks_cluster  = true
 eks_cluster_name    = "octopus-workers"
 eks_cluster_version = "1.31"
-```
 
-#### Use Existing EKS Cluster
-```hcl
+# Use existing cluster
 create_eks_cluster = false
 eks_cluster_name   = "my-existing-cluster"
 ```
 
-#### NFS Storage with AWS EFS
+### NFS Storage
+
 ```hcl
+# Automatic EFS creation (recommended)
 install_nfs_csi_driver = true
 create_efs             = true
 efs_throughput_mode    = "elastic"
-```
 
-#### Use Existing NFS Server
-```hcl
+# Use existing NFS server
 install_nfs_csi_driver = true
 create_efs             = false
-nfs_server             = "nfs.example.com"
-nfs_share_path         = "/exports/octopus"
+nfs_server             = "fs-xxxxxxxxxxxxxxxxx.efs.us-east-1.amazonaws.com"
+nfs_share_path         = "/"
 ```
 
-#### High Availability Workers
+### Worker Pool
+
 ```hcl
-octopus_worker_count = 3
+create_worker_pool       = true
+octopus_worker_pool_name = "EKS Auto Mode Workers"
+octopus_worker_count     = 2
 ```
 
-### Advanced Configuration
+For full configuration options, see `terraform.tfvars.example`.
 
-See `terraform.tfvars.example` for comprehensive examples including:
-- IRSA configuration
-- EFS performance tuning
-- Storage class customization
-- Worker pool management
+## Domain & Certificate Management
+
+A centralized wildcard ACM certificate and shared ALB serve as the foundation for **all** ingresses in the cluster. This means one certificate and one ALB covers ArgoCD, your applications, and any other services — reducing costs significantly.
+
+```hcl
+# Creates: {cluster_name}.example.com + *.{cluster_name}.example.com
+base_domain                = "example.com"
+create_cluster_certificate = true
+
+# Optional: use a custom subdomain instead of cluster name
+# cluster_subdomain = "dev"   # → dev.example.com
+# cluster_subdomain = "prod"  # → prod.example.com
+
+# Optional: fully custom domain
+# cluster_domain_name = "voting-app.example.com"
+```
+
+After `terraform apply`, retrieve the shared configuration for use in Helm deployments:
+
+```bash
+# Get shared values file for all Helm deployments
+terraform output -raw helm_shared_alb_values > shared-alb-values.yaml
+
+# Quick reference
+terraform output cluster_domain           # e.g. octopus-workers.example.com
+terraform output cluster_certificate_arn  # Use this in all ingress manifests
+terraform output shared_alb_group_name    # Use this in all ingress manifests
+```
+
+**📖 See [README-DOMAIN-CERTIFICATE.md](README-DOMAIN-CERTIFICATE.md) for full details.**
 
 ## ArgoCD Integration
 
-This configuration includes optional ArgoCD installation for GitOps workflows.
+ArgoCD is installed alongside workers for GitOps workflows. When `argocd_create_ingress = true`, it automatically joins the shared ALB and uses the cluster wildcard certificate.
 
-### Enable ArgoCD
+### Basic Installation
 
 ```hcl
-# Basic ArgoCD installation
 install_argocd             = true
 argocd_server_service_type = "LoadBalancer"
-argocd_domain              = "argocd.example.com"
 ```
 
-### ArgoCD with ALB Ingress
+### With ALB Ingress (Recommended)
+
+Domain and certificate configuration come from the centralized `base_domain` / `create_cluster_certificate` variables (see [Domain & Certificate Management](#domain--certificate-management)).
 
 ```hcl
-# ArgoCD with ALB Ingress, Route53, and ACM
-install_argocd            = true
-argocd_create_ingress     = true
-argocd_route53_zone_name  = "example.com"
-argocd_ingress_subdomain  = "argocd"
-argocd_create_certificate = true
-```
+# Domain and certificate (shared across all cluster ingresses)
+base_domain                = "example.com"
+create_cluster_certificate = true
 
-**Features:**
-- ✅ Automatic ACM SSL/TLS certificate
-- ✅ Route53 DNS record creation
-- ✅ AWS Load Balancer Controller installation
-- ✅ Production-ready HTTPS access
-- ✅ Automatic Gateway URL configuration
+# ArgoCD with ingress
+install_argocd                = true
+argocd_create_ingress         = true
+argocd_ingress_subdomain      = "argocd"   # → argocd.{cluster_domain}
+argocd_install_alb_controller = true
+```
 
 ### Access ArgoCD
 
 ```bash
-# With ingress
-open https://argocd.example.com
-
 # Get admin password
 terraform output -raw argocd_initial_admin_password
 
-# Or via service (without ingress)
-kubectl get svc argocd-server -n argocd
+# With ingress
+open https://argocd.$(terraform output -raw cluster_domain)
 
-# Or port-forward
+# Without ingress (port-forward)
 kubectl port-forward svc/argocd-server -n argocd 8080:443
+open https://localhost:8080
 ```
 
-**📖 For detailed ArgoCD setup and usage, see [README-ARGOCD.md](README-ARGOCD.md)**
-
-**📖 For ALB Ingress configuration, see [README-ARGOCD-INGRESS.md](README-ARGOCD-INGRESS.md)**
+**📖 See [README-ARGOCD.md](README-ARGOCD.md) and [README-ARGOCD-INGRESS.md](README-ARGOCD-INGRESS.md) for full details.**
 
 ## Octopus ArgoCD Gateway
 
-The Gateway enables seamless integration between Octopus Deploy and ArgoCD.
-
-### Enable Gateway
+The Gateway bridges Octopus Deploy and ArgoCD, enabling ArgoCD syncs as part of Octopus deployment processes.
 
 ```hcl
-# With auto-configured ArgoCD
+# Automatically connects to ArgoCD when installed together
 install_argocd                 = true
 install_octopus_argocd_gateway = true
 gateway_service_type           = "LoadBalancer"
 ```
 
-### Access Gateway
-
 ```bash
-# Get service details
-kubectl get svc octopus-argocd-gateway -n octopus-argocd-gateway
-
 # View setup instructions
 terraform output gateway_octopus_setup_instructions
 ```
 
-**📖 For detailed Gateway setup and usage, see [README-GATEWAY.md](README-GATEWAY.md)**
+**📖 See [README-GATEWAY.md](README-GATEWAY.md) for full details.**
+
+## External DNS
+
+External DNS automatically creates and manages Route53 DNS records based on Kubernetes Service and Ingress annotations.
+
+```hcl
+install_external_dns        = true
+external_dns_domain_filters = ["example.com"]
+external_dns_policy         = "sync"    # or "upsert-only" for safer production use
+external_dns_dry_run        = false
+```
+
+When enabled, ArgoCD and any application ingress with the `external-dns.alpha.kubernetes.io/hostname` annotation will have Route53 records created and managed automatically.
+
+```bash
+# Verify External DNS is running
+kubectl get pods -n external-dns
+kubectl logs -n external-dns -l app.kubernetes.io/name=external-dns --tail=50
+```
+
+**📖 See [README-EXTERNAL-DNS.md](README-EXTERNAL-DNS.md) and [docs/ALB-GROUPING-GUIDE.md](docs/ALB-GROUPING-GUIDE.md) for full details.**
+
+## ECR Repositories
+
+Creates per-service ECR repositories with lifecycle policies and a GitHub Actions IAM user for CI/CD image pushes.
+
+```hcl
+ecr_services = ["vote", "worker", "result", "d20", "name-generator"]
+
+# GitHub Actions integration
+ecr_create_github_actions_user           = true
+ecr_store_credentials_in_secrets_manager = true
+```
+
+```bash
+# View repository URLs
+terraform output ecr_repository_urls
+
+# View GitHub Actions setup instructions
+terraform output github_secrets_setup_instructions
+
+# Retrieve credentials from Secrets Manager
+terraform output retrieve_github_credentials_command
+```
+
+If ECR repositories or the IAM user already exist in AWS and need to be imported into Terraform state, use the provided helper script:
+
+```bash
+# Update USER_NAME in cleanup.sh to match your eks_cluster_name, then:
+./cleanup.sh
+```
+
+**📖 See [docs/ECR-CLEANUP-GUIDE.md](docs/ECR-CLEANUP-GUIDE.md) for image cleanup and destroy guidance.**
+
+## Argo Rollouts
+
+Installs Argo Rollouts for progressive delivery strategies (canary, blue-green).
+
+```hcl
+install_argo_rollouts               = true
+argo_rollouts_dashboard_enabled     = true
+argo_rollouts_dashboard_service_type = "ClusterIP"
+
+# Optional: CloudWatch metrics access for automated analysis
+create_argo_rollouts_irsa_role         = true
+argo_rollouts_enable_cloudwatch_access = true
+```
+
+```bash
+# Access dashboard via port-forward
+kubectl port-forward svc/argo-rollouts-dashboard -n argo-rollouts 3100:3100
+open http://localhost:3100
+
+# Install kubectl plugin
+curl -LO https://github.com/argoproj/argo-rollouts/releases/latest/download/kubectl-argo-rollouts-linux-amd64
+chmod +x kubectl-argo-rollouts-linux-amd64
+sudo mv kubectl-argo-rollouts-linux-amd64 /usr/local/bin/kubectl-argo-rollouts
+```
+
+## Octopus Agent
+
+Installs the Octopus Kubernetes Agent as a **deployment target** (separate from the workers, which are used for running deployment tasks).
+
+```hcl
+install_octopus_agent = true
+
+octopus_agent_environments      = ["development", "test", "production"]
+octopus_agent_tags              = ["argocd", "argo-rollouts"]
+octopus_agent_default_namespace = "octopus"
+
+# Enable Kubernetes resource monitoring in Octopus UI
+octopus_agent_k8s_monitor_enabled   = true
+octopus_agent_k8s_monitor_grpc_url  = "grpc://your-instance.octopus.app:8443"
+```
+
+```bash
+# Verify agent is running
+kubectl get pods -n octopus-agent
+
+# View full setup details
+terraform output agent_setup_details
+```
 
 ## Outputs
 
 ### View All Outputs
+
 ```bash
 terraform output
 ```
 
-### Key Outputs
+### Key Outputs by Category
 
 ```bash
-# EKS cluster information
+# EKS cluster
 terraform output eks_cluster_name
 terraform output eks_cluster_endpoint
 
-# OIDC provider details
-terraform output eks_oidc_provider_arn
-terraform output complete_trust_policy_example
+# Domain and certificate (use in Helm charts and ingress manifests)
+terraform output cluster_domain
+terraform output cluster_certificate_arn
+terraform output shared_alb_group_name
+terraform output -raw helm_shared_alb_values   # Ready-to-use Helm values
 
-# Worker pool information
+# OIDC / trust policy
+terraform output complete_trust_policy_example
+terraform output eks_oidc_provider_arn
+
+# Worker pool
 terraform output worker_pool_id
 
-# ArgoCD information (if installed)
-terraform output argocd_initial_admin_password
-terraform output argocd_configuration
+# ArgoCD
+terraform output -raw argocd_initial_admin_password
+terraform output argocd_url
+terraform output argocd_gateway_token           # For Gateway configuration
 
-# Verification commands
-terraform output verify_workers
-terraform output verify_irsa_connection
+# ECR
+terraform output ecr_repository_urls
+terraform output github_secrets_setup_instructions
+
+# Kubeconfig
+terraform output kubeconfig_path
+terraform output kubeconfig_aws_path
 ```
 
 ### Trust Policy Configuration
 
-**⚠️ CRITICAL**: Your ECS deployment role needs BOTH OIDC providers in its trust policy:
+⚠️ **Critical**: Your ECS deployment role needs **both** OIDC providers (Octopus + EKS) in its trust policy for workers to function.
 
 ```bash
-# Get the complete trust policy
 terraform output -raw complete_trust_policy_example | jq .
-
-# Apply to your ECS role via AWS Console or CLI
 ```
 
 ## Verification
 
-### Check Octopus Workers
+### Workers
 
 ```bash
-# View worker pods
 kubectl get pods -n octopus-workers
-
-# Check worker logs
-kubectl logs -n octopus-workers -l app=tentacle
-
-# Verify workers in Octopus UI
-# Infrastructure → Workers
+kubectl logs -n octopus-workers -l app=tentacle --tail=50
 ```
 
-### Check EKS Auto Mode
+### NFS Storage
 
 ```bash
-# View auto-provisioned nodes
-kubectl get nodes
-
-# Check node details
-kubectl describe nodes
-```
-
-### Check NFS Storage
-
-```bash
-# View StorageClass
 kubectl get storageclass
-
-# Check EFS (if created)
-aws efs describe-file-systems
-
-# View CSI driver pods
 kubectl get pods -n kube-system -l app=csi-nfs-controller
 ```
 
-### Verify IRSA
+### Kubeconfig
 
 ```bash
-# Run comprehensive IRSA verification
-terraform output -raw verify_irsa_connection | bash
+# Token-based (quick access, no AWS CLI required)
+export KUBECONFIG=$(terraform output -raw kubeconfig_path)
 
-# Quick check
-kubectl get sa octopus-worker -n octopus-workers -o yaml
+# AWS-authenticated (recommended for daily use)
+export KUBECONFIG=$(terraform output -raw kubeconfig_aws_path)
+
+kubectl cluster-info
+kubectl get nodes
 ```
 
-### Verify ArgoCD (if installed)
+See [KUBECONFIG-USAGE.md](KUBECONFIG-USAGE.md) for detailed kubeconfig guidance.
+
+### Full IRSA Verification
 
 ```bash
-# Check ArgoCD pods
+terraform output -raw verify_irsa_connection | bash
+```
+
+### ArgoCD (if installed)
+
+```bash
 kubectl get pods -n argocd
+terraform output argocd_url
+```
 
-# Get admin password
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+### External DNS (if installed)
 
-# Check service
-kubectl get svc argocd-server -n argocd
+```bash
+kubectl get pods -n external-dns
+kubectl logs -n external-dns -l app.kubernetes.io/name=external-dns
+```
+
+### ECR (if enabled)
+
+```bash
+terraform output ecr_repository_urls
+aws ecr describe-repositories --query 'repositories[*].repositoryName'
 ```
 
 ## Troubleshooting
 
 ### Workers Not Appearing in Octopus
 
-1. **Check worker pods:**
-   ```bash
-   kubectl get pods -n octopus-workers
-   kubectl logs -n octopus-workers -l app=tentacle
-   ```
-
-2. **Verify API key and URLs:**
-   ```bash
-   # Check Helm values
-   helm get values octopus-worker -n octopus-workers
-   ```
-
-3. **Check network connectivity:**
-   ```bash
-   # Test polling URL from pod
-   kubectl exec -n octopus-workers <pod-name> -- curl -v https://polling.your-instance.octopus.app
-   ```
+1. Check pod status: `kubectl get pods -n octopus-workers`
+2. Check logs: `kubectl logs -n octopus-workers -l app=tentacle`
+3. Verify trust policy has both OIDC providers: `terraform output complete_trust_policy_example`
 
 ### IRSA Authentication Failures
 
-1. **Verify OIDC providers exist:**
-   ```bash
-   aws iam list-open-id-connect-providers
-   ```
-
-2. **Check trust policy on ECS role:**
-   ```bash
-   aws iam get-role --role-name <your-ecs-role> --query 'Role.AssumeRolePolicyDocument'
-   ```
-
-3. **Test from pod:**
-   ```bash
-   kubectl exec -n octopus-workers <pod-name> -- aws sts get-caller-identity
-   ```
+```bash
+aws iam list-open-id-connect-providers
+terraform output -raw verify_oidc_provider | bash
+```
 
 ### EFS Mount Issues
 
-1. **Check mount targets:**
-   ```bash
-   aws efs describe-mount-targets --file-system-id <fs-id>
-   ```
-
-2. **Verify security groups:**
-   ```bash
-   # Ensure port 2049 is open from EKS nodes to EFS
-   aws ec2 describe-security-groups --group-ids <efs-sg-id>
-   ```
-
-3. **Check CSI driver:**
-   ```bash
-   kubectl get pods -n kube-system -l app=csi-nfs-controller
-   kubectl logs -n kube-system -l app=csi-nfs-controller
-   ```
-
-### EKS Auto Mode Issues
-
-1. **Check cluster status:**
-   ```bash
-   aws eks describe-cluster --name octopus-workers
-   ```
-
-2. **View compute configuration:**
-   ```bash
-   aws eks describe-cluster --name octopus-workers \
-     --query 'cluster.computeConfig' --output json
-   ```
-
-3. **Check pod scheduling:**
-   ```bash
-   kubectl get events -n octopus-workers --sort-by='.lastTimestamp'
-   ```
+```bash
+aws efs describe-mount-targets --file-system-id $(terraform output -raw efs_file_system_id)
+kubectl get pods -n kube-system -l app=csi-nfs-controller
+```
 
 ### ArgoCD Issues
 
-For ArgoCD-specific troubleshooting, see [README-ARGOCD.md](README-ARGOCD.md#troubleshooting)
+See [README-ARGOCD.md](README-ARGOCD.md#troubleshooting).
+
+### External DNS Not Creating Records
+
+```bash
+kubectl logs -n external-dns -l app.kubernetes.io/name=external-dns --tail=100
+terraform output external_dns_iam_diagnostics
+```
+
+### ECR Image Cleanup Before Destroy
+
+```bash
+# Automatic via force_delete = true on ECR repositories
+terraform destroy
+
+# Manual fallback if needed
+./ecr-cleanup-octopus-workers.sh
+```
 
 ## File Structure
 
 ```
-.
-├── README.md                           # This file
-├── README-ARGOCD.md                    # ArgoCD integration guide
-├── README-ARGOCD-INGRESS.md            # ALB Ingress setup guide
-├── README-GATEWAY.md                   # Gateway integration guide
-├── argocd.tf                           # ArgoCD resources
-├── argocd-ingress.tf                   # ALB Ingress, Route53, ACM
-├── argocd-info.tpl                     # ArgoCD connection info template
-├── argocd-values.yaml.example          # Sample ArgoCD Helm values
-├── octopus-argocd-gateway.tf           # Gateway resources
-├── gateway-info.tpl                    # Gateway connection info template
-├── gateway-values.yaml.example         # Sample Gateway Helm values
-├── octopus-worker.tf                   # Main EKS and worker resources
-├── outputs.tf                          # Main outputs
-├── outputs-argocd.tf                   # ArgoCD outputs
-├── outputs-argocd-ingress.tf           # Ingress outputs
-├── outputs-gateway.tf                  # Gateway outputs
-├── providers.tf                        # Provider configurations
-├── variables.tf                        # Resource variables
-├── variables-common.tf                 # Common variables (tags, etc.)
-├── variables-argocd.tf                 # ArgoCD variables
-├── variables-argocd-ingress.tf         # Ingress variables
-├── variables-gateway.tf                # Gateway variables
-├── versions.tf                         # Terraform version constraints
-├── terraform.tfvars.example            # Example configuration
-├── alb-controller-iam-policy.json      # ALB Controller IAM policy
-├── kubeconfig.tpl                      # Kubeconfig template (token auth)
-└── kubeconfig-aws.tpl                  # Kubeconfig template (AWS auth)
+octopus-workers/
+│
+├── README.md                             # This file
+├── CHANGELOG.md                          # Version history
+├── KUBECONFIG-USAGE.md                   # Kubeconfig reference guide
+├── README-ARGOCD.md                      # ArgoCD setup guide
+├── README-ARGOCD-INGRESS.md             # ALB ingress setup guide
+├── README-DOMAIN-CERTIFICATE.md         # Domain and certificate guide
+├── README-EXTERNAL-DNS.md               # External DNS guide
+├── README-GATEWAY.md                     # Octopus ArgoCD Gateway guide
+│
+├── .gitignore
+├── Makefile                              # Common automation commands
+│
+├── versions.tf                           # Terraform and provider version constraints
+├── providers.tf                          # Provider configurations (AWS, K8s, Helm, Octopus)
+│
+├── variables.tf                          # Core variables (EKS, NFS, Octopus, IAM)
+├── variables-common.tf                   # Common variables (tags, environment)
+├── variables-argocd.tf                   # ArgoCD variables
+├── variables-argocd-ingress.tf           # ArgoCD ALB ingress variables
+├── variables-domain-certificate.tf       # Domain, certificate, and shared ALB variables
+├── variables-external-dns.tf             # External DNS variables
+├── variables-gateway.tf                  # Octopus ArgoCD Gateway variables
+├── variables-argo-rollouts.tf            # Argo Rollouts variables
+├── variables-agent.tf                    # Octopus agent deployment target variables
+├── variables-sandbox-ecr.tf             # ECR repository variables
+│
+├── octopus-worker.tf                     # Core resources (EKS, EFS, workers, NFS)
+├── argocd.tf                             # ArgoCD Helm release and IAM
+├── argocd-ingress.tf                     # ArgoCD ALB ingress and Load Balancer Controller
+├── domain-certificate.tf                 # Wildcard certificate, Route53 zone, shared ALB config
+├── external-dns.tf                       # External DNS Helm release and IAM
+├── octopus-argocd-gateway.tf            # Octopus ArgoCD Gateway Helm release
+├── argo-rollouts.tf                      # Argo Rollouts Helm release and IAM
+├── octopus-agent.tf                      # Octopus Kubernetes Agent deployment target
+├── octopus-environments.tf              # Octopus environment resources
+├── sandbox-ecr.tf                        # ECR repositories, lifecycle policies, IAM user
+│
+├── outputs.tf                            # Core outputs (EKS, OIDC, trust policy, workers)
+├── outputs-argocd.tf                     # ArgoCD outputs
+├── outputs-argocd-ingress.tf            # ArgoCD ingress outputs
+├── outputs-domain-certificate.tf        # Domain, certificate, shared ALB outputs
+├── outputs-external-dns.tf              # External DNS outputs
+├── outputs-gateway.tf                    # Gateway outputs
+├── outputs-sandbox-ecr.tf              # ECR and GitHub Actions outputs
+├── outputs-agent.tf                      # Octopus agent outputs
+│
+├── terraform.tfvars.example             # Full configuration reference
+├── alb-controller-iam-policy.json       # IAM policy for AWS Load Balancer Controller
+│
+├── kubeconfig.tpl                        # Kubeconfig template (token auth)
+├── kubeconfig-aws.tpl                    # Kubeconfig template (AWS CLI auth)
+├── argocd-info.tpl                       # ArgoCD connection info template
+├── argo-rollouts-info.tpl               # Argo Rollouts info template
+├── cluster-domain-config.tpl            # Cluster domain config summary template
+├── ingress-template.tpl                  # Kubernetes ingress manifest template
+├── external-dns-info.tpl                # External DNS info template
+├── ecr-cleanup.sh.tpl                   # ECR cleanup script template (generated on apply)
+│
+├── argocd-values.yaml.example           # Sample ArgoCD Helm values
+├── gateway-values.yaml.example          # Sample Gateway Helm values
+├── nfs-sc.yaml                           # NFS StorageClass reference
+├── cleanup.sh                            # Import existing IAM resources into Terraform state
+├── test-argocd-grpc.sh                  # ArgoCD gRPC connectivity test script
+│
+└── docs/
+    ├── ALB-GROUPING-GUIDE.md            # Shared ALB and External DNS guide
+    ├── ECR-CLEANUP-GUIDE.md             # ECR image cleanup and destroy guide
+    ├── EFS-CONFIGURATION-GUIDE.md       # EFS configuration and tuning guide
+    ├── FILE-STRUCTURE.md                 # Detailed file structure documentation
+    ├── NFS-QUICK-REFERENCE.md           # NFS CSI driver quick reference
+    ├── OCTOPUS-WORKER-SETUP.md          # Comprehensive worker setup guide
+    └── TERRAFORM-BEST-PRACTICES.md      # Terraform patterns and best practices
 ```
 
 ## Clean Up
-
-To destroy all resources:
 
 ```bash
 # Review what will be destroyed
 terraform plan -destroy
 
-# Destroy resources
+# Destroy all resources
 terraform destroy
 ```
 
-**Note**: This will delete:
-- EKS cluster (if created by Terraform)
-- EFS file system (if created)
-- IAM roles (if created)
-- Octopus worker pool (if created and managed)
-- ArgoCD installation (if installed)
+This will delete (if created by Terraform):
+- EKS cluster
+- EFS file system
+- IAM roles and policies
+- ECR repositories and all images (`force_delete = true`)
+- GitHub Actions IAM user and access keys
+- Octopus worker pool and workers
+- ArgoCD installation
+- External DNS installation
+- Argo Rollouts installation
+- Route53 hosted zone (if `create_cluster_domain = true`)
+- ACM certificate
+
+> **Note:** ECR repositories use `force_delete = true` and will be deleted including all images. If `terraform destroy` fails on ECR resources, run `./ecr-cleanup-<cluster-name>.sh` (generated on apply) then retry. See [docs/ECR-CLEANUP-GUIDE.md](docs/ECR-CLEANUP-GUIDE.md).
 
 ## Security Considerations
 
-1. **API Keys**: Never commit `terraform.tfvars` with real API keys
-2. **State Files**: Use remote state (S3 + DynamoDB) for team collaboration
-3. **OIDC Trust Policies**: Ensure least privilege access
-4. **Network Security**: Use security groups to restrict access
-5. **EFS Encryption**: EFS is encrypted at rest by default
-6. **ArgoCD**: Change default admin password immediately after installation
-7. **Secrets Management**: Consider using AWS Secrets Manager or external secrets operators
+1. Never commit `terraform.tfvars` — it contains secrets
+2. Use remote state (S3 + DynamoDB) for team collaboration
+3. Change the ArgoCD default admin password immediately after installation
+4. Use IRSA instead of static AWS credentials wherever possible
+5. Apply least-privilege IAM policies
+6. Use `external_dns_policy = "upsert-only"` in production to prevent accidental DNS record deletion
 
 ## Cost Optimization
 
-### EKS Auto Mode
-- Pay only for pods you run (no node costs)
-- Automatic bin packing and scaling
-- No wasted capacity
+- **EKS Auto Mode** scales to zero nodes when workers are idle
+- **Shared ALB** (`shared_alb_group_name`) serves all cluster ingresses from a single load balancer (~$16/month regardless of app count)
+- **Wildcard ACM certificate** covers all subdomains at no extra cost
+- **EFS lifecycle policies** automatically move infrequently accessed files to cheaper IA storage (up to 92% savings)
 
-### EFS
-- Use Elastic throughput mode (default)
-- Enable lifecycle policies to move to IA storage
-- Consider Bursting mode for development
-
-### Worker Count
-- Start with 1-2 workers
-- Scale based on deployment frequency
-- Use horizontal pod autoscaling if needed
-
-## Contributing
-
-When contributing:
-1. Follow existing code style
-2. Update documentation
-3. Test with multiple scenarios
-4. Add examples for new features
-
-## Support
-
-For issues:
-- **Octopus Deploy**: https://help.octopus.com
-- **AWS EKS**: https://docs.aws.amazon.com/eks/
-- **ArgoCD**: https://argo-cd.readthedocs.io/
-
-## License
-
-This configuration is provided as-is for use with Octopus Deploy.
-
-## Related Resources
+## Additional Resources
 
 - [Octopus Deploy Documentation](https://octopus.com/docs)
 - [EKS Auto Mode Documentation](https://docs.aws.amazon.com/eks/latest/userguide/automode.html)
-- [Kubernetes Documentation](https://kubernetes.io/docs/)
 - [ArgoCD Documentation](https://argo-cd.readthedocs.io/)
-- [EFS CSI Driver](https://github.com/kubernetes-sigs/aws-efs-csi-driver)
-- [NFS CSI Driver](https://github.com/kubernetes-csi/csi-driver-nfs)
+- [Argo Rollouts Documentation](https://argo-rollouts.readthedocs.io/)
+- [EFS CSI Driver](https://github.com/kubernetes-csi/csi-driver-nfs)
+- [External DNS](https://github.com/kubernetes-sigs/external-dns)
+- [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/)

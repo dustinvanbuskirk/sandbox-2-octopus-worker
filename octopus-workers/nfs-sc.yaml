@@ -3,6 +3,14 @@
 # - install_nfs_csi_driver = true
 # - create_nfs_storage_class = true
 # - Either create_efs = true OR nfs_server is provided
+#
+# NOTE: The server address below is a placeholder. The actual value is
+# populated automatically by Terraform from one of two sources:
+#   1. If create_efs = true:  the DNS name of the EFS file system Terraform creates
+#   2. If create_efs = false: the value of nfs_server in terraform.tfvars
+#
+# See terraform.tfvars.example for configuration examples:
+#   nfs_server = "fs-xxxxxxxxxxxxxxxxx.efs.us-east-1.amazonaws.com"
 
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
@@ -16,7 +24,10 @@ parameters:
   # NFS server address - automatically populated by Terraform:
   # - If create_efs = true: Uses created EFS DNS name
   # - If nfs_server is set: Uses provided server address
-  server: fs-08f8637ce5312c03b.efs.us-east-1.amazonaws.com
+  #
+  # Placeholder - do not use this value directly.
+  # Set nfs_server in terraform.tfvars or use create_efs = true.
+  server: fs-xxxxxxxxxxxxxxxxx.efs.us-east-1.amazonaws.com
   
   # For traditional NFS servers, you would use:
   # server: 192.168.1.100
